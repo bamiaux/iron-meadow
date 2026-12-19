@@ -1,4 +1,4 @@
-import { clamp, mix, sine, smooth } from './math';
+import { clamp, mix, smooth } from './math';
 import type { Destruction } from './destruction';
 import type { Pose } from './simulation';
 import { WORLD_H, WORLD_W } from './world';
@@ -124,9 +124,11 @@ export class Vegetation {
 }
 
 export function windX(x: number, y: number, time: number) {
-  const carrier = x * 5.2 + y * 2.9 - time * 350;
-  const front = sine[carrier & 2047];
-  const gust = .16 + Math.max(0, front) ** 2 * .51;
-  const cross = sine[(x * -7.3 + y * 13.9 - time * 146) & 2047];
-  return gust + cross * .083 + sine[(x * 1.8 - y * 3.2 + time * 43) & 2047] * .12;
+  const phase = (x + y * .42) * .010 - time * 1.12;
+  const front = Math.sin(phase);
+  return .18 + Math.max(0, front) ** 4 * .62 + Math.sin(phase * .67 + time * .31) * .05;
+}
+
+export function windY(x: number, y: number, time: number) {
+  return Math.sin((x + y * .42) * .010 - time * 1.12 - 1.15) * .08;
 }

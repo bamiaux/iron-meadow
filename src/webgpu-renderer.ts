@@ -161,18 +161,16 @@ fn vegetationAt(p:vec2f)->vec3f {
  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
 }
 fn wind(x:f32,y:f32)->vec2f {
- let carrier=sin(x*5.2+y*2.9-u.time*350.0);
- let gust=.16+pow(max(0.0,carrier),2.0)*.51;
- let cross=sin(x*-7.3+y*13.9-u.time*146.0);
- let breeze=gust+cross*.083+sin(x*1.8-y*3.2+u.time*43.0)*.12;
- return vec2f(breeze,sin(x*-7.3+y*13.9-u.time*146.0)*.095);
+ let phase=(x+y*.42)*.010-u.time*1.12;
+ let gust=.18+pow(max(0.0,sin(phase)),4.0)*.62+sin(phase*.67+u.time*.31)*.05;
+ return vec2f(gust,sin(phase-1.15)*.08);
 }
 @vertex fn vs(v:In,@builtin(vertex_index) vertex:u32)->Out {
  let x=v.base.x; let y=v.base.y; let h=v.base.w; let seed=f32(v.seed);
  var bend=vec2f((seed/2048.0-.45)*h*.54,(seed/2048.0-.47)*h*.25);
  var squash=1.0-v.damage*.82; var motion=vec3f(0.0);
  if u.effects>.5 {
-   let breeze=wind(x,y); let stem=.8+f32(v.seed%419u)*.0011;
+   let breeze=wind(x,y); let stem=.70+f32(v.seed)*.45/2048.0;
    let flutter=sin(u.time*276.0*(1.0+f32(v.seed%7u)*.064)+seed+x*12.0-y*4.0)*.084;
    motion=vegetationAt(vec2f(x,y));
    bend+=vec2f((breeze.x*stem+flutter)*h+motion.x*stem,(breeze.x*.31+breeze.y)*h+motion.y*stem);

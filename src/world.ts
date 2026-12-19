@@ -263,6 +263,7 @@ export class World {
           const wet = this.moisture[this.fieldIndex(x, y)] / 255;
           const color = clamp(Math.floor(meadow * 6 + clump * 3 - wet * 2), 0, 9);
           const stems = 4 + (rng() * 6 | 0);
+          const tuftSeed = hash(i * 3 + k % 3, j * 3 + (k / 3 | 0), 901) * 2048;
           for (let stem = 0; stem < stems; stem++) {
             const rootX = x + (rng() - .5) * 8, rootY = y + (rng() - .5) * 8;
             const p = this.fieldIndex(rootX, rootY), m = this.connection[p] ? WATER : this.material[p];
@@ -275,7 +276,8 @@ export class World {
             const h = localHeight * (m === DIRT ? .50 : .61 + smooth((localClump * .65 + localMeadow * .35 - .28) / .48) * .53);
             const flower = m === GRASS && flowerType && rng() < .13 ? flowerType : 0;
             const col = clamp(Math.floor(color + (rng() - .5) * 2 - localWet * 2), 0, 9);
-            blades.push(rootX, rootY, this.groundElevation(rootX, rootY), h, col, flower, rng() * 2048, 0);
+            const seed = clamp(tuftSeed + (rng() - .5) * 96, 0, 2047);
+            blades.push(rootX, rootY, this.groundElevation(rootX, rootY), h, col, flower, seed, 0);
           }
         }
         this.chunks.push({ blades: Float32Array.from(blades), revision: 0 });

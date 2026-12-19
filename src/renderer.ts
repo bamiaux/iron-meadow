@@ -4,7 +4,7 @@ import { Lighting } from './lighting';
 import { ImpactPainter, emissiveBounce } from './impact-art';
 import { SHOT_STRIDE } from './destruction';
 import type { Destruction } from './destruction';
-import { windX } from './vegetation';
+import { windX, windY } from './vegetation';
 import type { SurfaceSample } from './surface-sample';
 import { clamp, mix, rgba, sine, SQUASH, TAU } from './math';
 import { sceneryModels, vehicleAnimation, vehicleModels } from './models';
@@ -736,7 +736,7 @@ export class Renderer {
     const cx0 = clamp((this.viewL - 22) / CELL | 0, 0, CELLS_W - 1), cx1 = clamp((this.viewR + 22) / CELL | 0, 0, CELLS_W - 1);
     const cy0 = clamp((this.viewT - 72) / CELL | 0, 0, CELLS_H - 1), cy1 = clamp((this.viewB + 173) / CELL | 0, 0, CELLS_H - 1);
     const tick = sim.tick, effect = sim.effects, lit = sim.headlights, zoom = scale >= 1.25;
-    const timeA = (time * 276) | 0, timeB = (time * 139) | 0;
+    const timeA = (time * 276) | 0;
     const trail = sim.tracks.time, intensity = sim.tracks.intensity, colors = lighting.leaves;
     let count = 0;
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
@@ -757,10 +757,10 @@ export class Renderer {
           const u = (x - left) / CELL, v = (y - top) / CELL;
           const wind = mix(mix(w00,w10,u),mix(w01,w11,u),v);
           const flutter = sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
-          const stem = .8 + (seed % 419) * .0011;
+          const stem = .70 + seed * .45 / 2048;
           field.sample(x,y,motion);
           bendX += (wind * stem + flutter) * h + motion[0] * stem;
-          bendY += (wind * .31 + sine[(timeB + seed * .67 + y * 11) & 2047] * .095) * h + motion[1] * stem;
+          bendY += (wind * .31 + windY(x,y,time)) * h + motion[1] * stem;
           squash *= 1 - motion[2] * .89;
           if (sim.tracks.active) {
             const a = (x | 0) + (y | 0) * WORLD_W;

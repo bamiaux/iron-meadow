@@ -33,3 +33,22 @@ test('grass tufts and dry-ground flower drifts repeat from the world seed', asyn
   expect(result.flowers.slice(1).every(count => count > 0)).toBe(true);
   expect(result.maxHeight - result.minHeight).toBeGreaterThan(10);
 });
+
+test('a shared wind front moves downfield across fixed world samples', async ({ page }) => {
+  await page.goto('/?inspect=1&paused=1');
+  await expect(page.locator('#loading')).toBeHidden();
+  const peaks = await page.evaluate(async () => {
+    const { windX } = await import('/src/vegetation.ts');
+    return [10.5, 12, 13.5].map(time => {
+      let peak = -Infinity, position = 0;
+      for (let x = 850; x <= 1450; x += 2) {
+        const gust = windX(x, 835, time);
+        if (gust > peak) { peak = gust; position = x; }
+      }
+      return { position, peak };
+    });
+  });
+  expect(peaks[1].position - peaks[0].position).toBeGreaterThan(100);
+  expect(peaks[2].position - peaks[1].position).toBeGreaterThan(100);
+  expect(peaks[2].peak - peaks[0].peak).toBeLessThan(.08);
+});

@@ -1,0 +1,32 @@
+{
+  "capture": "25-time-10_5",
+  "backend": "webgpu",
+  "adapter": "google swiftshader · WebGPU",
+  "browser": "159.0.8154.107",
+  "logicalResolution": "640 × 360",
+  "viewport": "1280 × 720",
+  "seed": 1,
+  "note": "Same fixed procedural seeds and reference label as P3 evidence.",
+  "sourceRevision": "af94afb_issue25",
+  "tank": {
+    "x": 1068.4728711721607,
+    "y": 835.8775229157782,
+    "z": -1.2079195286252082,
+    "heading": -1.3186687592849293,
+    "turret": -0.52
+  },
+  "camera": {
+    "x": 1093.4728711721607,
+    "y": 797.8775229157782,
+    "zoom": 1.1,
+    "follow": false
+  },
+  "daylight": 0,
+  "visualTimeSeconds": 10.5,
+  "tick": 630,
+  "worldRevision": 0,
+  "hud": "hidden",
+  "lowerEdgeClearPixels": 0,
+  "output": "evidence/p3.5/25-time-10_5-webgpu.png",
+  "replayCommand": "nix shell nixpkgs#chromium -c bash -c 'IRON_CHROMIUM=\"$(command -v chromium)\" IRON_WEBGPU=swiftshader IRON_RENDERER=webgpu IRON_CAPTURE_NAME=25-time-10_5 IRON_CAPTURE_SECONDS=10.5 IRON_SOURCE_REVISION=af94afb_issue25 IRON_EXPECT_COVERAGE=1 node scripts/capture-p35-still.mjs'"
+}
