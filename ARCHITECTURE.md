@@ -1,5 +1,47 @@
 # Terrain ownership and rendering
 
+## P3.5 Living ford
+
+The next visual milestone is one sunny, playable river crossing. The camera and the Kestrel stay still while a gust travels through grass, glints move over a visible riverbed, and a radar sweeps above the turret. The player should be able to read the scene with the HUD hidden. Review it at gameplay size before enlarging any detail.
+
+### Scope and integration
+
+Work from the reviewed P3 implementation (#21). If it is still open, branch separately from its latest head and bring this section along as guidance. Keep the P3 branch and its evidence intact. Reconcile with main once P3 lands. Keep ply2d as the default and visual control. Target the opt-in WebGPU path and reuse shared procedural assets where useful. Check the control view when changing shared assets. No changes to driving, collision, picking, simulation state, terrain ownership or default backend.
+
+Hardware qualification stays in #8. SwiftShader is acceptable for visual inspection with its adapter recorded. Verify the selected backend before capture. A ply2d fallback cannot stand in for WebGPU. Keep driver work, GPU timing sweeps, compiler research, GI, erosion and physical fluid simulation outside these missions. #14 starts after visual review of #33. Preserve the original P3 reference alongside the accepted art baseline.
+
+### Art direction
+
+- Build the composition from three readable masses. A dark, heavy, weathered retrofuturistic scout sits against a bright meadow, beside a winding blue river. Leave a quiet patch behind the muzzle. Prioritize silhouette, value separation and contact before small details.
+- Use warm yellow-green light, blue-green shade, ochre paths, cool metal and restrained coral or amber accents. Put the strongest local contrast on the machine. Keep highlights sparse. Avoid a uniform cyan wash.
+- Generate connected pixel clusters from deterministic world coordinates. Use depth internally for relief, contact and occlusion. Preserve a crisp 2D result with nearest-neighbor presentation. Avoid smooth noise, exposed triangles, isolated glitter and repetitive spherical crowns. No hand-drawn frame sets.
+- Share wind direction and phase across tufts, leaves and airborne particles. Keep roots and stones fixed. Vary response by material and height. Animate machinery on independent clocks. Drive the showcase from reproducible visual time without injecting gameplay events. Reuse existing P3 motion before adding systems.
+
+### Ordered missions
+
+| Issue | Visible change |
+| --- | --- |
+| #22 | Cover the projected terrain and pin a stationary ford view |
+| #23 | Group sunlight, shade and path colors |
+| #24 | Cluster grasses and flowers on dry ground |
+| #25 | Send a coherent gust through rooted tufts |
+| #26 | Reveal pebbles through depth-colored shallows |
+| #27 | Move broken glints and foam over a stable bed |
+| #28 | Break up crowns and move leaf edges |
+| #29 | Anchor tracks and turret with contact darkness |
+| #30 | Strengthen armor, grille, service panel and barrel silhouette |
+| #31 | Separate radar, vent and indicator rhythms |
+| #32 | Sweep a broad cloud shadow across the scene |
+| #33 | Add sparse pollen and petals, then review the scene |
+
+### Working budget and visual check
+
+Each issue is one 15–20 minute mission including its check. Use one cumulative art branch, one focused commit per completed issue and a shared review PR. Stop at the timebox with a checkpoint and a precise remaining defect if unfinished. Keep the next issue queued.
+
+In #22 reuse the existing ford and idle controls. Record the seed, tank pose, camera, zoom, daylight, visual time, adapter, revision and replay command. Save the original frame before corrections. Use a 640 × 360 logical canvas, HUD hidden, and the same pose for every comparison. Keep P3 captures separate. Provide a still-only path that avoids the full P3 video and benchmark script.
+
+Compare one matched before/after pair for static edits. For motion, step three recorded times across the effect and replay one time to check repeatability. Inspect the changed area and the full composition. Run only the relevant focused checks. No long video exports or full benchmark matrix. At #33 present the original, final and timed views together. Record what still looks flat, flickers or distracts. Human visual review decides whether to proceed to P4. A still or software-rendered sequence cannot qualify real-time motion or throughput.
+
 ## Authoritative fields
 
 `World` owns the ground heightfield at two-world-unit spacing. Soil thickness, moisture, material, scorch, and vegetation damage live at the same sample spacing. Ground elevation, material, normal, grade, water depth, water level, and the visible surface are separate queries. The seeded river footprint defines connectivity. A connected sample carries water only when the bed lies below the river surface. A dry crater can extend lower than the river.
