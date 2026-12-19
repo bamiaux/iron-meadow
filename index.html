@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17251f">
+  <meta name="description" content="Iron Meadow, a playable sprite-stacking field test.">
+  <title>Iron Meadow</title>
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <main id="field" aria-label="Iron Meadow simulation">
+    <canvas id="world" aria-label="Playable terrain"></canvas>
+    <div id="hud">
+      <header class="identity">
+        <div class="emblem" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div><h1>IRON MEADOW</h1><p>FIELD TEST <span> / </span> KESTREL BASIN</p></div>
+      </header>
+
+      <div class="condition panel" aria-live="polite">
+        <span id="sky-icon" class="sun-icon" aria-hidden="true">✷</span>
+        <div><strong id="lighting">Sunny afternoon</strong><small id="field-clock">14:35 LOCAL</small></div>
+        <kbd>T</kbd>
+      </div>
+
+      <section class="vehicle panel" aria-label="Vehicle status">
+        <div class="vehicle-id"><span class="online"></span><strong>IM-19 KESTREL</strong><span id="lamp-indicator" title="Headlights">LAMP</span></div>
+        <div class="vehicle-readout">
+          <div class="speed"><strong id="speed">00</strong><span>KM/H</span></div>
+          <div class="surface"><span>SURFACE</span><strong id="surface">Meadow</strong></div>
+        </div>
+      </section>
+
+      <div class="hints" aria-label="Controls reminder">
+        <span><kbd>WASD</kbd> Drive</span><span><kbd>RMB</kbd> Move to</span><span><kbd>H</kbd> Hide HUD</span>
+      </div>
+
+      <section class="map panel" aria-label="Territory overview">
+        <div><strong>KESTREL BASIN</strong><span>▲ N</span></div>
+        <canvas id="map" width="144" height="90" aria-label="Overview map with vehicle position"></canvas>
+      </section>
+
+      <aside class="debug panel" id="debug" hidden>
+        <div class="debug-title"><strong>FRAME TELEMETRY</strong><kbd>F1</kbd></div>
+        <dl id="readout"></dl>
+        <div class="sun-sliders">
+          <label for="azimuth">Sun azimuth</label><input id="azimuth" type="range" min="0" max="359" value="221"><output id="azimuth-value">221°</output>
+          <label for="elevation">Sun elevation</label><input id="elevation" type="range" min="10" max="85" value="48"><output id="elevation-value">48°</output>
+        </div>
+        <p><kbd>F2</kbd> <span id="effects">Effects on</span> <kbd>F3</kbd> Quality</p>
+      </aside>
+
+      <div class="demo panel" id="demo" hidden><span class="online"></span><strong id="demo-phase"></strong><small id="demo-time"></small></div>
+    </div>
+    <div id="reticle" aria-hidden="true" hidden></div>
+    <div id="loading" role="status"><span>IRON MEADOW</span><small>Preparing terrain</small></div>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
