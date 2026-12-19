@@ -1,7 +1,8 @@
 import { chromium } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
 import { cpus } from 'node:os';
+import { join } from 'node:path';
 
 const origin = process.env.IRON_URL || 'http://127.0.0.1:4184';
 const server = process.env.IRON_URL ? null : spawn(process.execPath,
@@ -57,7 +58,7 @@ try {
     } else {
       await page.screenshot({ path: `${output}/${name}-ply2d.png` });
     }
-    return { backend, status: await page.locator('#renderer-status').innerText(), ...state };
+    return { backend, name, status: await page.locator('#renderer-status').innerText(), ...state };
   }
 
   const manifest = { browser: browser.version(), viewport: '1280 × 720', logicalResolution: '640 × 360', seed: 1, captures: [] };
@@ -99,32 +100,86 @@ try {
     await polish.page.close();
   }
 
-  const videoRun = await open('ply2d', 'idle', false);
-  const video = await videoRun.page.evaluate(async () => {
-    const canvas = document.getElementById('world');
-    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 1800000 });
-    const chunks = [];
-    recorder.ondataavailable = ({ data }) => { if (data.size) chunks.push(data); };
-    const finished = new Promise((resolve, reject) => {
-      recorder.onerror = reject;
-      recorder.onstop = () => {
-        const reader = new FileReader();
-        reader.onerror = reject;
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.readAsDataURL(new Blob(chunks, { type: 'video/webm' }));
-      };
-    });
-    const start = window.ironMeadow.clock();
-    recorder.start();
-    await new Promise(resolve => {
-      const check = () => window.ironMeadow.clock() >= start + 1800 ? resolve() : requestAnimationFrame(check);
-      check();
-    });
-    recorder.stop();
-    return finished;
-  });
-  await writeFile(`${output}/idle-ply2d-30s.webm`, Buffer.from(video, 'base64'));
-  await videoRun.page.close();
+  const capturePairs = new Map();
+  for (const capture of manifest.captures) {
+    const pair = capturePairs.get(capture.name) || {};
+    pair[capture.backend] = capture;
+    capturePairs.set(capture.name, pair);
+  }
+  if (capturePairs.size !== 8 || [...capturePairs.values()].some(pair => !pair.ply2d || !pair.webgpu)) {
+    throw new Error('Each scene must have one capture from both renderers');
+  }
+  const captureState = ({ backend, status, ...state }) => state;
+  for (const pair of capturePairs.values()) {
+    if (JSON.stringify(captureState(pair.ply2d)) !== JSON.stringify(captureState(pair.webgpu))) {
+      throw new Error(`Matched capture state differs for ${pair.ply2d.name}`);
+    }
+  }
+
+  const videos = [];
+  for (const backend of ['ply2d', 'webgpu']) {
+    const videoRun = await open(backend, 'idle', backend === 'webgpu');
+    const path = `${output}/idle-${backend}-30s.webm`;
+    let start, end, wallSeconds, sourceFrames;
+    if (backend === 'ply2d') {
+      const video = await videoRun.page.evaluate(async () => {
+        const canvas = document.getElementById('world');
+        const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 1800000 });
+        const chunks = [];
+        recorder.ondataavailable = ({ data }) => { if (data.size) chunks.push(data); };
+        const finished = new Promise((resolve, reject) => {
+          recorder.onerror = reject;
+          recorder.onstop = () => {
+            const reader = new FileReader();
+            reader.onerror = reject;
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.readAsDataURL(new Blob(chunks, { type: 'video/webm' }));
+          };
+        });
+        const start = window.ironMeadow.clock();
+        const wallStart = performance.now();
+        recorder.start();
+        await new Promise(resolve => {
+          const check = () => window.ironMeadow.clock() >= start + 1800 ? resolve() : requestAnimationFrame(check);
+          check();
+        });
+        recorder.stop();
+        return { data: await finished, start, end: window.ironMeadow.clock(), wallSeconds: (performance.now() - wallStart) / 1000 };
+      });
+      start = video.start;
+      end = video.end;
+      wallSeconds = video.wallSeconds;
+      await writeFile(path, Buffer.from(video.data, 'base64'));
+    } else {
+      const frameDirectory = `/tmp/iron-meadow-p3-${process.pid}`;
+      await rm(frameDirectory, { recursive: true, force: true });
+      await mkdir(frameDirectory, { recursive: true });
+      start = await videoRun.page.evaluate(() => window.ironMeadow.clock());
+      const wallStart = Date.now();
+      const frameCount = 901;
+      await videoRun.page.evaluate(() => { window.__p3CaptureCanvas = document.createElement('canvas'); });
+      for (let index = 0; index < frameCount; index++) {
+        const frame = await videoRun.page.evaluate(async seconds => {
+          if (seconds > 0) window.ironMeadow.advance(seconds);
+          await window.ironMeadow.captureFrame(window.__p3CaptureCanvas, true);
+          return window.__p3CaptureCanvas.toDataURL('image/jpeg', .92).split(',')[1];
+        }, index * 30 / (frameCount - 1));
+        await writeFile(join(frameDirectory, `frame-${String(index).padStart(6, '0')}.jpg`), Buffer.from(frame, 'base64'));
+      }
+      end = await videoRun.page.evaluate(() => window.ironMeadow.clock());
+      wallSeconds = (Date.now() - wallStart) / 1000;
+      sourceFrames = frameCount;
+      if (end - start !== 1800) throw new Error(`WebGPU idle capture covered ${end - start} ticks instead of 1800`);
+      const captureRate = (frameCount - 1) / 30;
+      execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-framerate', captureRate.toFixed(6),
+        '-i', join(frameDirectory, 'frame-%06d.jpg'), '-vf', 'fps=30', '-t', '30',
+        '-c:v', 'libvpx', '-deadline', 'good', '-cpu-used', '3', '-b:v', '1800k', path], { stdio: 'inherit' });
+      await rm(frameDirectory, { recursive: true, force: true });
+    }
+    videos.push({ backend, status: videoRun.status, startTick: start, endTick: end, wallSeconds, sourceFrames, path });
+    await videoRun.page.close();
+  }
+  manifest.videos = videos;
 
   const measurements = { browser: browser.version(), cpu: cpus()[0].model, viewport: '1280 × 720', logicalResolution: '640 × 360', runs: [] };
   for (const backend of ['ply2d', 'webgpu']) {
@@ -137,7 +192,9 @@ try {
     await page.waitForTimeout(10000);
     const end = await page.evaluate(() => window.ironMeadow.state());
     const heap = await cdp.send('Runtime.getHeapUsage');
-    measurements.runs.push({ backend, status: run.status, startTick: start.tick, endTick: end.tick,
+    const adapterClass = backend !== 'webgpu' ? null : /swiftshader|llvmpipe|lavapipe|software/i.test(run.status) ? 'software' :
+      /nvidia|geforce|amd|radeon|intel|apple|microsoft direct3d12/i.test(run.status) ? 'hardware' : 'unknown';
+    measurements.runs.push({ backend, status: run.status, adapterClass, startTick: start.tick, endTick: end.tick,
       elapsedSimulationSeconds: (end.tick - start.tick) / 60, fps: end.fps, frameP50Ms: end.p50, frameP95Ms: end.p95, frameP99Ms: end.p99,
       cpuRenderSubmitMs: end.metrics.render, cpuSimulationMs: end.simTime, gpuTimeMs: end.gpuTime,
       rendererEstimateBytes: end.rendererMemoryBytes, jsHeapStart: startHeap, jsHeapEnd: heap });
@@ -147,7 +204,7 @@ try {
   await writeFile(`${output}/captures.json`, JSON.stringify(manifest, null, 2) + '\n');
   await writeFile(`${output}/measurements.json`, JSON.stringify(measurements, null, 2) + '\n');
   if (errors.length) throw new Error(errors.join('\n'));
-  console.log(JSON.stringify({ screenshots: manifest.captures.length, video: `${output}/idle-ply2d-30s.webm`, measurements: measurements.runs }, null, 2));
+  console.log(JSON.stringify({ screenshots: manifest.captures.length, videos, measurements: measurements.runs }, null, 2));
 } finally {
   await browser?.close();
   server?.kill();

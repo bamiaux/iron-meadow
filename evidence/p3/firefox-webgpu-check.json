@@ -1,0 +1,14 @@
+{
+  "firefox": "162.0.1",
+  "firefoxPid": 59094,
+  "processEnvironment": {
+    "VK_DRIVER_FILES": "/run/opengl-driver/share/vulkan/icd.d/dzn_icd.x86_64.json",
+    "WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER": "1"
+  },
+  "result": {
+    "adapter": false,
+    "appStatus": "ply2d fallback · No WebGPU adapter is available",
+    "available": true
+  },
+  "screenshot": "evidence/p3/firefox-no-adapter-fallback.png"
+}

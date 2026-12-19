@@ -35,7 +35,7 @@ type GpuDevice = {
 };
 type GpuAdapter = { info?: { description?: string; device?: string; vendor?: string; architecture?: string };
   features?: { has(feature: string): boolean }; requestDevice(desc?: object): Promise<GpuDevice> };
-type GpuContext = { configure(desc: object): void; getCurrentTexture(): { createView(): unknown } };
+type GpuContext = { configure(desc: object): void; getCurrentTexture(): GpuTexture };
 type GpuApi = { requestAdapter(): Promise<GpuAdapter | null>; getPreferredCanvasFormat(): string };
 
 const BUFFER = { mapRead: 1, copyDst: 8, index: 16, vertex: 32, uniform: 64, storage: 128, queryResolve: 512, copySrc: 4 };
@@ -261,6 +261,7 @@ export class WebGpuRenderer {
   private timestampCursor = 0;
   private captureBuffer: GpuBuffer | null = null;
   private captureBytesPerRow = 0;
+  private currentTexture: GpuTexture | null = null;
   gpuTime: number | null = null;
   private scale = 1.11;
   private ox = 0;
@@ -606,6 +607,7 @@ export class WebGpuRenderer {
     this.updateWaves(sim);
     this.metrics.water = performance.now() - mark;
     const texture = this.context.getCurrentTexture();
+    this.currentTexture = texture;
     const depth = this.terrainDepth;
     const encoder = this.device.createCommandEncoder();
     const timestamp = this.nextTimestampReadback();
@@ -639,6 +641,21 @@ export class WebGpuRenderer {
     this.captureBuffer = buffer; this.captureBytesPerRow = bytesPerRow;
     this.render(sim, pose, camera, time, 1);
     this.captureBuffer = null;
+    await this.copyToTarget(target, buffer, bytesPerRow);
+  }
+
+  async captureCurrentTo(target: HTMLCanvasElement) {
+    if (!this.currentTexture) throw new Error('No WebGPU frame has been rendered');
+    const bytesPerRow = Math.ceil(this.width * 4 / 256) * 256;
+    const buffer = this.device.createBuffer({ size: bytesPerRow * this.height, usage: BUFFER.mapRead | BUFFER.copyDst });
+    const encoder = this.device.createCommandEncoder();
+    encoder.copyTextureToBuffer({ texture: this.currentTexture },
+      { buffer, bytesPerRow, rowsPerImage: this.height }, { width: this.width, height: this.height, depthOrArrayLayers: 1 });
+    this.device.queue.submit([encoder.finish()]);
+    await this.copyToTarget(target, buffer, bytesPerRow);
+  }
+
+  private async copyToTarget(target: HTMLCanvasElement, buffer: GpuBuffer, bytesPerRow: number) {
     await buffer.mapAsync(1);
     const source = new Uint8Array(buffer.getMappedRange());
     const pixels = new Uint8ClampedArray(this.width * this.height * 4);

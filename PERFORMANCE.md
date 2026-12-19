@@ -1,5 +1,31 @@
 # Performance and visual validation
 
+## P3 WebGPU and driving
+
+Measurements use Chromium 159.0.8154.107 on an AMD Ryzen 9 3900X, with a 1280 × 720 browser viewport and 640 × 360 logical output. The WebGPU measurements use the clearly identified SwiftShader software adapter. P50/P95/P99 are rolling browser frame intervals; CPU render time measures command submission and does not include GPU execution.
+
+| Backend | Adapter | FPS | Frame P50 / P95 / P99 | CPU render / simulation | GPU time | Renderer memory estimate |
+| --- | --- | ---: | --- | --- | --- | ---: |
+| `ply2d` | CPU raster | 59.8 | 16.7 / 16.8 / 16.8 ms | 12.9 / 0.3 ms | — | — |
+| WebGPU | SwiftShader software | 1.67 | 600.0 / 633.3 / 633.3 ms | 1.6 / 2.2 ms | 561.1 ms | 73,464,560 bytes (70.1 MiB) |
+
+The WebGPU run advanced 2.25 simulation seconds during its 10-second wall-clock sample. Its JavaScript heap was 100.5 MB at the start and 20.1 MB at the end; the renderer estimate includes retained CPU arrays and GPU allocations, not total browser or driver memory. The software result is far below the 60 FPS target and is not representative of hardware WebGPU performance.
+
+`bifrost-gpu vulkaninfo --summary` reports an NVIDIA GeForce RTX 2080 SUPER through Mesa Dozen, but neither Chromium 159 nor Firefox 162 exposes a WebGPU adapter on this host. Both browsers expose `navigator.gpu`, but `requestAdapter()` returns null; the app visibly selects its `ply2d` fallback. The Firefox check also confirmed that `VK_DRIVER_FILES` and `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1` reach the Firefox process. No hardware-WebGPU frame rate or memory result was collected.
+
+The driving comparison uses five Playwright repetitions per build at 1280 × 720. P2 is commit `6e7517b`; P3 is commit `40751ee`. Each tap waits 100 ms after pressing `D`, then records the browser key event interval; event timing averaged about 115 ms. Reversal holds `D` for 300 ms, releases it, then holds `A` until signed speed becomes negative.
+
+| Mean across five repetitions | P2 | P3 |
+| --- | ---: | ---: |
+| Tap key interval | 115.5 ms | 115.1 ms |
+| First horizontal displacement | 0.24 world units | 0.86 world units |
+| Stop after release | 30.4 ms | 25.8 ms |
+| Reverse to negative signed speed | 194.8 ms | 57.8 ms |
+
+Input replays also cover all 32 combinations of eight screen directions and four hull headings, plus slope, ford, cliff, wall, and manual takeover cases. The matched capture script verifies that each of its eight scene pairs has the same simulation state, tick, camera, and lighting before saving the images. The idle test confirms the vehicle and camera stay fixed while the world changes over the 30-second demo. The 30-second WebGPU clip contains 901 deterministically captured source frames; the `ply2d` clip is recorded from the live browser canvas.
+
+Matched frames show differing water coverage and steep-face shading between the renderers despite identical scene state. Keep `ply2d` as the default until a browser-visible hardware adapter is qualified against the performance target and the visual differences are reviewed. WebGPU remains opt-in. The [P3 evidence index](README.md#p3-webgpu-evidence) links the images, clips, control data, and raw measurements. Use `just browser-tests-software`, `just evidence-p3`, and `just firefox-webgpu` to reproduce the available checks. For a hardware-capable browser, use the command in [the P3 validation notes](ARCHITECTURE.md#p3-validation-status).
+
 ## P2 methodology
 
 Build with `npm run build` then run `npm run evidence:p2 -- --benchmark-only --route=1` for the original driving route and repeat with `--route=polish` for the showcase. Each route is sampled with diagnostics open at 640 × 360 and a 1280 × 720 browser viewport. The raw P2 data, video and screenshots are local under `evidence/p2/`. Chrome DevTools Protocol reports JavaScript heap use and backing storage separately. The FPS and P95 figures use rolling browser frame intervals. CPU pass times measure the rendering work itself.

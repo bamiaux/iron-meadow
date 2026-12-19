@@ -416,9 +416,10 @@ async function start() {
     };
     Object.assign(window, { ironMeadow: {
       state, advance, replayInput, clock: () => sim.tick, terrain: query,
-      async captureFrame(target: HTMLCanvasElement) {
+      async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
         if (renderer instanceof WebGpuRenderer) {
-          await renderer.captureTo(target, sim, sim.interpolate(1), camera, phaseTime(Math.max(0, sim.tick - 1)));
+          if (lastFrame) await renderer.captureCurrentTo(target);
+          else await renderer.captureTo(target, sim, sim.interpolate(1), camera, phaseTime(Math.max(0, sim.tick - 1)));
         } else {
           target.width = renderer.width; target.height = renderer.height;
           target.getContext('2d')!.drawImage(canvas,0,0);
