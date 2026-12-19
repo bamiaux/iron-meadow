@@ -1,15 +1,21 @@
+import { Destruction } from './destruction';
 import { angle, approach, clamp, mix, random, smooth, TAU } from './math';
 import { DIRT, GRASS, MUD, START_ANGLE, START_X, START_Y, WATER, World, WORLD_H, WORLD_W } from './world';
 
 export const STEP = 1 / 60;
 const TRACK_SPACING = 2.4;
-const TRACK_GAUGE = 29;
+const TRACK_GAUGE = 34;
 const TRACK_LIFE = 75 * 60;
 const WAVE_W = WORLD_W / 4;
 const WAVE_H = WORLD_H / 4;
 const TRACK_CAPACITY = 8192;
 const PARTICLE_CAPACITY = 384;
 const RING_CAPACITY = 80;
+const destructionShots = [[2.52, 929, 865], [11.15, 940, 822], [13.20, 932, 841],
+  [15.85, 1047, 840], [19.15, 0, 855], [23.38, 916, 828], [28.8, 959, 891]];
+const ridgeRoute = [[853, 784, 0], [848, 737, 0], [789, 736, 0], [744, 710, 0],
+  [748, 674, 0], [762, 630, 0], [802, 617, 0], [855, 653, 0], [881, 690, 0]];
+
 
 export class WaterField {
   readonly height = new Float32Array(WAVE_W * (WAVE_H + 1));
@@ -176,7 +182,7 @@ export class Particles {
       p[i + Z] += p[i + VZ] * STEP;
       if (p[i + TYPE] === SPRAY) {
         p[i + VZ] -= 59 * STEP;
-        if (p[i + Z] < Math.max(0,world.height(p[i + X], p[i + Y]))) {
+        if (p[i + Z] < world.visibleSurfaceElevation(p[i + X], p[i + Y])) {
           water.impulse(p[i + X], p[i + Y], .035);
           if (p[i + SEED] > .73) water.ring(p[i + X], p[i + Y], .21 + p[i + SEED] * .18);
           p[i + LIFE] = 0;
@@ -227,7 +233,11 @@ export class Simulation {
   lighting = 0;
   headlights = false;
   effects = true;
-  demo = false;
+  demo: 'drive' | 'destruction' | 'verticality' | false = false;
+  readonly destruction: Destruction;
+  blocked = 0;
+  private demoShot = 0;
+  private waypoint = 0;
   maxSpray = 0;
   private exhaustTime = 0;
   private waterTime = 0;
@@ -235,12 +245,16 @@ export class Simulation {
   constructor(readonly world: World) {
     this.water = new WaterField(world);
     this.tracks = new Tracks(world);
+    this.destruction = new Destruction(world, this.water);
     this.reset();
   }
 
   reset() {
+    this.world.reset();
+    this.destruction.reset();
+    this.blocked = this.demoShot = this.waypoint = 0;
     Object.assign(this.pose, startingPose);
-    this.pose.z = this.world.height(START_X, START_Y);
+    this.pose.z = this.world.groundElevation(START_X, START_Y);
     Object.assign(this.previous, this.pose);
     Object.assign(this.visual, this.pose);
     this.tick = this.velocity = this.yawRate = this.turretRate = this.submerged = this.maxSpray = 0;
@@ -288,15 +302,63 @@ export class Simulation {
     }
   }
 
+  private stageDestruction() {
+    const t = this.tick * STEP, p = this.pose;
+    this.throttle = 0; this.steer = 0; this.target = false;
+    this.aim = true;
+    if (this.demo === 'verticality') {
+      this.lighting = smooth((t - 21) / 11) * .68;
+      const route = ridgeRoute;
+      if (this.waypoint < route.length) {
+        const waypoint = route[this.waypoint];
+        if (Math.hypot(waypoint[0] - p.x, waypoint[1] - p.y) < 11) this.waypoint++;
+        if (t >= waypoint[2]) this.navigate(waypoint[0], waypoint[1]);
+      }
+      if (this.demoShot === 0 && t >= 29.0) {
+        this.destruction.request(807, 765);
+        this.demoShot++;
+      }
+      this.aimX = p.x + Math.cos(p.heading) * 85; this.aimY = p.y + Math.sin(p.heading) * 85;
+      return;
+    }
+    this.lighting = smooth((t - 21) / 3.5) + smooth((t - 26) / 3.5);
+    this.headlights = t >= 27.1;
+    this.aimX = 929; this.aimY = 865;
+    if (t < 2.45) this.navigate(883, 818);
+    else if (t >= 5.15 && t < 9.65) this.navigate(929, 865);
+    else if (t >= 9.65 && t < 11.7) this.navigate(951, 862);
+    else if (t >= 14.4 && t < 17.0) this.navigate(970, 883);
+    else if (t >= 20.5 && t < 22.1) this.navigate(982, 858);
+    else if (t >= 24.7 && t < 26.4) this.navigate(985, 823);
+    const shot = destructionShots[this.demoShot];
+    if (shot && t >= shot[0]) {
+      let x = shot[1];
+      if (!x) {
+        x = 940;
+        while (x < 1110 && this.world.waterDepth(x, shot[2]) === 0) x += 2;
+        x -= 9;
+      }
+      this.destruction.request(x, shot[2]);
+      this.demoShot++;
+    }
+  }
+
+  private navigate(x: number, y: number) {
+    this.target = true;
+    this.targetX = x; this.targetY = y;
+  }
+
   update() {
     const p = this.pose, old = this.previous;
     Object.assign(old, p);
     this.tick++;
-    if (this.demo) this.demonstrate();
+    if (this.demo === 'drive') this.demonstrate();
+    else if (this.demo) this.stageDestruction();
+    this.destruction.begin(STEP);
 
-    const h = this.world.height(p.x, p.y);
+    const h = this.world.groundElevation(p.x, p.y);
     this.surface = this.world.surface(p.x, p.y);
-    this.submerged = Math.max(0, -h);
+    this.submerged = this.world.waterDepth(p.x, p.y);
     const water = this.surface === WATER;
     const grip = water ? .63 : this.surface === MUD ? .74 : this.surface === GRASS ? .96 : 1;
     let throttle = this.throttle, steer = this.steer;
@@ -310,33 +372,47 @@ export class Simulation {
       }
     }
 
-    const speed = throttle * (water ? 21.5 - this.submerged * 1.30 : this.surface === MUD ? 23.5 : 32) * (throttle < 0 ? .66 : 1);
+    const travelHeading = throttle < 0 ? p.heading + Math.PI : p.heading;
+    const grade = (this.world.groundElevation(p.x + Math.cos(travelHeading) * 11,
+      p.y + Math.sin(travelHeading) * 11) - h) / 11;
+    const uphill = 1 - clamp(grade * .91, 0, .54);
+    const speed = throttle * (water ? Math.max(8, 21.5 - this.submerged * 1.30) : this.surface === MUD ? 23.5 : 32) *
+      (throttle < 0 ? .66 : 1) * uphill;
     const acceleration = Math.abs(speed) < Math.abs(this.velocity) ? 35 : 22;
     const oldVelocity = this.velocity;
     this.velocity = approach(this.velocity, speed, STEP * acceleration * grip);
     this.yawRate = approach(this.yawRate, steer * (1.42 - Math.abs(this.velocity) * .014) * grip, STEP * 4.2 * grip);
     const delta = this.yawRate * STEP, mid = p.heading + delta * .5;
     const dx = Math.cos(mid) * this.velocity * STEP, dy = Math.sin(mid) * this.velocity * STEP;
-    p.x = clamp(p.x + dx, 17, WORLD_W - 17);
-    p.y = clamp(p.y + dy, 17, WORLD_H - 17);
+    if (this.world.canStep(p.x, p.y, p.x + dx, p.y + dy)) { p.x += dx; p.y += dy; }
+    else if (Math.abs(dx) > .015 && this.world.canStep(p.x, p.y, p.x + dx, p.y)) p.x += dx;
+    else if (Math.abs(dy) > .015 && this.world.canStep(p.x, p.y, p.x, p.y + dy)) p.y += dy;
+    else if (Math.abs(this.velocity) > .12) { this.velocity = 0; this.blocked++; }
     p.heading += delta;
     const moved = (p.x - old.x) * Math.cos(mid) + (p.y - old.y) * Math.sin(mid);
     if (Math.abs(moved) < 1e-6 && (p.x <= 17 || p.x >= WORLD_W - 17 || p.y <= 17 || p.y >= WORLD_H - 17)) this.velocity = 0;
 
     const c = Math.cos(p.heading), s = Math.sin(p.heading);
-    const fore = this.world.height(p.x + c * 15, p.y + s * 15);
-    const aft = this.world.height(p.x - c * 15, p.y - s * 15);
-    const lt = this.world.height(p.x + s * 12, p.y - c * 12);
-    const rt = this.world.height(p.x - s * 12, p.y + c * 12);
-    const settle = Math.max(h * .83 + (fore + aft + lt + rt) * .0425, -4.8);
+    const fore = this.world.groundElevation(p.x + c * 15, p.y + s * 15);
+    const aft = this.world.groundElevation(p.x - c * 15, p.y - s * 15);
+    const lt = this.world.groundElevation(p.x + s * 12, p.y - c * 12);
+    const rt = this.world.groundElevation(p.x - s * 12, p.y + c * 12);
+    const ridingHeight = this.world.groundElevation(p.x, p.y) * .68 + (fore + aft + lt + rt) * .08;
+    const surfaceZ = this.world.waterSurfaceElevation(p.x, p.y);
+    const settle = surfaceZ === null ? ridingHeight : Math.max(ridingHeight, surfaceZ - 4.8);
     const bounce = Math.sin((p.left + p.right) * .28) * .29 * clamp(Math.abs(this.velocity) / 20) * (water ? .3 : 1);
     p.z = mix(p.z, settle + bounce, .13);
-    p.pitch = mix(p.pitch, clamp((fore - aft) / 35 - (this.velocity - oldVelocity) * .078, -.15, .15), .11);
-    p.roll = mix(p.roll, clamp((lt - rt) / 25 + this.yawRate * this.velocity * .0014, -.14, .14), .12);
-    if (this.aim && (this.aimX - p.x) ** 2 + (this.aimY - p.y) ** 2 > 6) {
-      const wanted = Math.atan2(this.aimY - p.y, this.aimX - p.x);
+    p.pitch = mix(p.pitch, clamp((fore - aft) / 35 - (this.velocity - oldVelocity) * .078, -.33, .33) - this.destruction.kick, .15);
+    p.roll = mix(p.roll, clamp((lt - rt) / 25 + this.yawRate * this.velocity * .0014, -.32, .32), .14);
+    const aimX = this.destruction.pending ? this.destruction.targetX : this.aimX;
+    const aimY = this.destruction.pending ? this.destruction.targetY : this.aimY;
+    if ((this.aim || this.destruction.pending) && (aimX - p.x) ** 2 + (aimY - p.y) ** 2 > 6) {
+      const wanted = Math.atan2(aimY - p.y, aimX - p.x);
       this.turretRate = approach(this.turretRate, clamp(angle(wanted - p.turret) * 5, -1.65, 1.65), STEP * 6.3);
       p.turret += this.turretRate * STEP;
+      if (this.destruction.pending && this.destruction.cooldown === 0 && Math.abs(angle(wanted - p.turret)) < .11) {
+        this.destruction.launch(p, wanted);
+      }
     }
 
     const left = moved + delta * TRACK_GAUGE / 2, right = moved - delta * TRACK_GAUGE / 2;
@@ -359,28 +435,29 @@ export class Simulation {
       const v = Math.abs(this.velocity), reverse = this.velocity < 0 ? -1 : 1;
       if (v > 1) {
         const frontX = p.x + c * 21 * reverse, frontY = p.y + s * 21 * reverse;
-        const frontDepth = Math.max(0, -this.world.height(frontX, frontY));
+        const frontDepth = this.world.waterDepth(frontX, frontY);
         if (frontDepth > .04) {
           this.water.impulse(frontX, frontY, Math.min(.95, v * (.017 + frontDepth * .014)));
           for (const side of [-1, 1]) {
             const ex = frontX - s * side * 11, ey = frontY + c * side * 11;
-            if (this.world.height(ex, ey) < 0) {
+            if (this.world.waterDepth(ex, ey) > 0) {
               this.water.impulse(ex, ey, v * .021);
               const power = clamp(v * .43 + frontDepth * 1.6, 2, 19);
               this.maxSpray = Math.max(this.maxSpray, power);
-              this.particles.emit(ex, ey, .2, -s * side * 10 + c * reverse * 4, c * side * 10 + s * reverse * 4,
+              this.particles.emit(ex, ey, this.world.visibleSurfaceElevation(ex, ey) + .2, -s * side * 10 + c * reverse * 4, c * side * 10 + s * reverse * 4,
                 power, SPRAY, 2 + (power / 5 | 0));
             }
           }
         }
         const backX = p.x - c * 23 * reverse, backY = p.y - s * 23 * reverse;
-        if (this.world.height(backX, backY) < 0) {
+        if (this.world.waterDepth(backX, backY) > 0) {
           this.water.impulse(backX, backY, -v * .027);
           this.water.impulse(backX - s * 9, backY + c * 9, v * .018);
           this.water.impulse(backX + s * 9, backY - c * 9, v * .018);
         }
       }
     }
+    this.destruction.update(STEP);
     if (this.effects) {
       if ((this.tick & 1) === 0) this.compressGrass(c, s);
       if ((this.tick & 15) === 0) {
@@ -429,15 +506,15 @@ export class Simulation {
         const rear = Math.sign(slip) * 11;
         const tx = midX - cos * rear, ty = midY - sin * rear;
         this.water.impulse(midX, midY, -.13 - Math.abs(slip) * .022);
-        const power = clamp(Math.abs(slip) * .31 - this.world.height(midX, midY) * 1.7, 2, 14);
+        const power = clamp(Math.abs(slip) * .31 + this.world.waterDepth(midX, midY) * 1.7, 2, 14);
         this.maxSpray = Math.max(this.maxSpray, power);
         const lateral = side === 0 ? -7 : 7;
-        this.particles.emit(tx, ty, .25, -cos * slip * .35 - sin * lateral, -sin * slip * .35 + cos * lateral,
+        this.particles.emit(tx, ty, (this.world.waterSurfaceElevation(midX, midY) ?? 0) + .25, -cos * slip * .35 - sin * lateral, -sin * slip * .35 + cos * lateral,
           power, SPRAY, 1 + (power / 6 | 0));
       } else {
         this.tracks.imprint(midX, midY, heading, this.tick, this.wetness[side], side);
         if (Math.abs(slip) >= 13 && surface === DIRT && this.wetness[side] < .25) {
-          this.particles.emit(midX, midY, this.world.height(midX, midY) + .4, -cos * slip * .19, -sin * slip * .19, 4, DUST, 1);
+          this.particles.emit(midX, midY, this.world.groundElevation(midX, midY) + .4, -cos * slip * .19, -sin * slip * .19, 4, DUST, 1);
         }
       }
     }

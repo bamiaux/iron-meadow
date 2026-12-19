@@ -24,7 +24,7 @@
       </div>
 
       <section class="vehicle panel" aria-label="Vehicle status">
-        <div class="vehicle-id"><span class="online"></span><strong>IM-19 KESTREL</strong><span id="lamp-indicator" title="Headlights">LAMP</span></div>
+        <div class="vehicle-id"><span class="online"></span><strong>IM-19 KESTREL</strong><span id="charge" aria-label="Cannon energy"></span><span id="lamp-indicator" title="Headlights">LAMP</span></div>
         <div class="vehicle-readout">
           <div class="speed"><strong id="speed">00</strong><span>KM/H</span></div>
           <div class="surface"><span>SURFACE</span><strong id="surface">Meadow</strong></div>
@@ -32,7 +32,7 @@
       </section>
 
       <div class="hints" aria-label="Controls reminder">
-        <span><kbd>WASD</kbd> Drive</span><span><kbd>RMB</kbd> Move to</span><span><kbd>H</kbd> Hide HUD</span>
+        <span><kbd>WASD</kbd> Drive</span><span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Move to</span><span><kbd>H</kbd> Hide HUD</span>
       </div>
 
       <section class="map panel" aria-label="Territory overview">
@@ -46,6 +46,7 @@
         <div class="sun-sliders">
           <label for="azimuth">Sun azimuth</label><input id="azimuth" type="range" min="0" max="359" value="221"><output id="azimuth-value">221°</output>
           <label for="elevation">Sun elevation</label><input id="elevation" type="range" min="10" max="85" value="48"><output id="elevation-value">48°</output>
+          <label for="camera-angle">Camera elevation</label><input id="camera-angle" type="range" min="22" max="62" value="40"><output id="camera-angle-value">40°</output>
         </div>
         <p><kbd>F2</kbd> <span id="effects">Effects on</span> <kbd>F3</kbd> Quality</p>
       </aside>

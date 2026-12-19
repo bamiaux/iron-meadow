@@ -34,3 +34,23 @@ export type RGB = [number, number, number];
 export const rgba = (r: number, g: number, b: number) =>
   (0xff000000 | (clamp(b, 0, 255) << 16) | (clamp(g, 0, 255) << 8) | clamp(r, 0, 255)) >>> 0;
 export const sine = Float32Array.from({ length: 2048 }, (_, i) => Math.sin(i * TAU / 2048));
+
+export class Projection {
+  squash = SQUASH;
+  lift = 1;
+  depthY = DEPTH_Y;
+  depthZ = SQUASH / DEPTH_Y;
+  elevation = Math.asin(SQUASH) * 180 / Math.PI;
+
+  setElevation(degrees: number) {
+    this.elevation = clamp(degrees, 22, 62);
+    const radians = this.elevation * Math.PI / 180;
+    this.squash = Math.sin(radians);
+    this.depthY = Math.cos(radians);
+    this.lift = this.depthY / DEPTH_Y;
+    this.depthZ = this.squash / DEPTH_Y;
+  }
+
+  plane(y: number, z: number) { return y * this.squash - z * this.lift; }
+  depth(y: number, z: number) { return y * this.depthY + z * this.depthZ; }
+}

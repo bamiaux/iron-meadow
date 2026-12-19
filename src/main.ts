@@ -1,6 +1,6 @@
 import './style.css';
 import { LIGHT_CLOCK, LIGHT_NAMES } from './lighting';
-import { clamp, mix, SQUASH } from './math';
+import { clamp, mix } from './math';
 import { Renderer, phaseTime } from './renderer';
 import type { Camera } from './renderer';
 import { Simulation, STEP } from './simulation';
@@ -9,7 +9,9 @@ import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = byId<HTMLCanvasElement>('world');
 const params = new URLSearchParams(location.search);
-const demoMode = params.get('demo') === '1', inspect = params.get('inspect') === '1';
+const demoParam = params.get('demo');
+const demoMode = demoParam === 'destruction' || demoParam === 'verticality' ? demoParam : demoParam === '1' ? 'drive' : false;
+const inspect = params.get('inspect') === '1';
 const paused = inspect && params.get('paused') === '1';
 
 const field = byId('field'), hud = byId('hud');
@@ -19,14 +21,18 @@ const lightingLabel = byId('lighting'), timeLabel = byId('field-clock'), effectL
 const demoLabel = byId('demo'), phaseLabel = byId('demo-phase'), demoTime = byId('demo-time');
 const azimuth = byId<HTMLInputElement>('azimuth'), elevation = byId<HTMLInputElement>('elevation');
 const azimuthValue = byId('azimuth-value'), elevationValue = byId('elevation-value');
+const cameraAngle = byId<HTMLInputElement>('camera-angle'), cameraAngleValue = byId('camera-angle-value'), charge = byId('charge');
 const statsLabels = ['FPS', 'Frame time', 'P50 frame time', 'P95 frame time', 'Simulation', 'Vehicle raster', 'Vegetation', 'Water render',
-  'Lighting', 'Terrain', 'Visible blades', 'Active particles', 'Track segments', 'Framebuffer'];
+  'Lighting', 'Terrain', 'Visible blades', 'Active particles', 'Track segments', 'Framebuffer',
+  'Terrain edit', 'Projectiles + impulse', 'Impact particle update', 'Impact rendering', 'Total CPU render', 'Terrain revision'];
 const statsValues = statsLabels.map(label => {
   const name = document.createElement('dt'), value = document.createElement('dd');
   name.textContent = label;
   readout.append(name, value);
   return value;
 });
+const newPhases = ['Grass and first impact', 'Crater traverse', 'Overlapping impacts', 'River and bank', 'Sunset impacts', 'Nightfall'];
+const ridgePhases = ['Valley approach', 'Climb the ramp', 'Cross the plateau', 'Behind the ridge', 'Valley descent', 'Slope impact'];
 const phases = ['Meadow run', 'Independent tracks', 'River entry', 'The far bank', 'Golden hour', 'Moonlit crossing'];
 
 requestAnimationFrame(() => requestAnimationFrame(start));
@@ -37,21 +43,26 @@ function start() {
   const renderer = new Renderer(canvas, world);
   sim.demo = demoMode;
   demoLabel.hidden = !demoMode;
-  const camera: Camera = { x: START_X + 31, y: START_Y - 15, zoom: 1, follow: true };
+  const camera: Camera = { x: START_X + 31, y: START_Y - 38, zoom: 1, follow: true };
+  const initialCamera = { ...camera };
+  const fixedRidgeCamera = { x: 797, y: 689, zoom: 1.08, follow: false };
+  if (demoMode === 'verticality') Object.assign(camera, fixedRidgeCamera);
   const keys = new Set<string>();
-  const aim = new Float64Array(2);
+  const aim = new Float64Array(3);
   let bounds = canvas.getBoundingClientRect();
   addEventListener('resize', () => { bounds = canvas.getBoundingClientRect(); });
   const map = byId<HTMLCanvasElement>('map');
   const mapCtx = map.getContext('2d', { alpha: false })!;
   const mapImage = mapCtx.createImageData(map.width, map.height);
-  const mapColors = [[117, 129, 83], [156, 137, 95], [104, 115, 93], [58, 122, 113]];
+  const mapColors = [[66, 138, 91], [154, 119, 130], [96, 104, 138], [40, 143, 166], [143, 83, 106], [113, 100, 145]];
+  let mapRevision = -1;
+  function refreshMap() {
   for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) {
     const wx = x / map.width * WORLD_W, wy = y / map.height * WORLD_H;
-    const c = mapColors[world.surface(wx, wy)], h = world.height(wx, wy);
+    const c = mapColors[world.surface(wx, wy)], h = world.groundElevation(wx, wy);
     const k = (y * map.width + x) * 4;
-    mapImage.data[k] = c[0] + h * 1.35;
-    mapImage.data[k + 1] = c[1] + h * 1.30;
+    mapImage.data[k] = c[0] + h * .90;
+    mapImage.data[k + 1] = c[1] + h * .85;
     mapImage.data[k + 2] = c[2] + h * .7;
     mapImage.data[k + 3] = 255;
   }
@@ -61,7 +72,10 @@ function start() {
     mapImage.data[i] *= .65; mapImage.data[i + 1] *= .70; mapImage.data[i + 2] *= .72;
   }
 
-  let zoomTarget = 1, lightTarget = 0, dragX = 0, dragY = 0, mouseX = 0, mouseY = 0;
+  mapRevision = world.revision;
+  }
+
+  let zoomTarget = camera.zoom, lightTarget = 0, dragX = 0, dragY = 0, mouseX = 0, mouseY = 0;
   let dragging = false, pointer = false, hudDirty = true, last = 0, acc = 0, hudAt = 0, simTime = 0;
   const frameSamples = new Float32Array(240);
   const sorted = new Float32Array(240);
@@ -71,7 +85,9 @@ function start() {
     sim.reset();
     canvas.style.cursor = '';
     sim.demo = demoMode;
-    camera.x = START_X + 31; camera.y = START_Y - 15; camera.zoom = zoomTarget = 1; camera.follow = true;
+    Object.assign(camera, demoMode === 'verticality' ? fixedRidgeCamera : initialCamera);
+    zoomTarget = camera.zoom;
+    mapRevision = -1;
     renderer.lighting.manualAzimuth = renderer.lighting.manualElevation = null;
     lightTarget = 0;
     acc = 0;
@@ -82,7 +98,8 @@ function start() {
     if (camera.follow) {
       const t = 1 - Math.exp(-dt * 4.1);
       const lookX = 23 + Math.cos(sim.pose.heading) * 8 + Math.cos(sim.pose.heading) * sim.velocity * .29;
-      const lookY = -15 + Math.sin(sim.pose.heading) * sim.velocity * .27;
+      const lookY = -38 + Math.sin(sim.pose.heading) * sim.velocity * .27 -
+        Math.max(0, sim.pose.z - 11) * world.projection.lift / world.projection.squash * .62;
       camera.x = mix(camera.x, sim.pose.x + lookX, t);
       camera.y = mix(camera.y, sim.pose.y + lookY, t);
     }
@@ -115,11 +132,15 @@ function start() {
     lightingLabel.textContent = LIGHT_NAMES[preset];
     timeLabel.textContent = LIGHT_CLOCK[preset] + ' LOCAL';
     skyIcon.textContent = preset === 2 ? '☾' : preset === 1 ? '◒' : '✷';
+    charge.style.setProperty('--charge', String(1 - sim.destruction.cooldown / .64));
     if (sim.demo) {
-      phaseLabel.textContent = phases[Math.min(phases.length - 1, Math.floor(sim.tick * STEP / 5))];
-      demoTime.textContent = Math.min(30, Math.floor(sim.tick * STEP)).toString().padStart(2, '0') + '/30';
+      const timeline = sim.demo === 'verticality' ? ridgePhases : sim.demo === 'destruction' ? newPhases : phases;
+      const duration = sim.demo === 'verticality' ? 39 : sim.demo === 'destruction' ? 34 : 30;
+      phaseLabel.textContent = timeline[Math.min(timeline.length - 1, Math.floor(sim.tick * STEP * timeline.length / duration))];
+      demoTime.textContent = Math.min(duration, Math.floor(sim.tick * STEP)).toString().padStart(2, '0') + '/' + duration;
     }
     if (!hud.hidden) {
+      if (mapRevision !== world.revision) refreshMap();
       mapCtx.putImageData(mapImage, 0, 0);
       mapCtx.strokeStyle = '#ece6b887';
       mapCtx.strokeRect(renderer.viewL / WORLD_W * map.width, renderer.viewT / WORLD_H * map.height,
@@ -146,8 +167,9 @@ function start() {
     const m = renderer.metrics;
     const ms = (n: number) => n.toFixed(2) + ' ms';
     const values = [fps.toFixed(1), ms(frameTime), ms(p50), ms(p95), ms(simTime), ms(m.vehicle), ms(m.vegetation),
-      ms(m.water), ms(m.lighting), ms(m.terrain), m.grass.toString(), sim.particles.active.toString(),
-      sim.tracks.active.toString(), renderer.width + ' × ' + renderer.height];
+      ms(m.water), ms(m.lighting), ms(m.terrain), m.grass.toString(), (sim.particles.active + sim.destruction.activeFragments).toString(),
+      sim.tracks.active.toString(), renderer.width + ' × ' + renderer.height, ms(world.editMs),
+      ms(sim.destruction.projectileMs), ms(sim.destruction.particleMs), ms(m.effects), ms(m.render), world.revision.toString()];
     for (let i = 0; i < values.length; i++) statsValues[i].textContent = values[i];
     effectLabel.textContent = sim.effects ? 'Effects on' : 'Effects off';
     if (document.activeElement !== azimuth) azimuth.value = renderer.lighting.azimuth.toFixed(0);
@@ -157,7 +179,7 @@ function start() {
   }
 
   function render(alpha: number) {
-    renderer.render(sim, sim.interpolate(alpha), camera, phaseTime(Math.max(0, sim.tick - 1) + alpha));
+    renderer.render(sim, sim.interpolate(alpha), camera, phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha);
   }
 
   function step() {
@@ -202,7 +224,7 @@ function start() {
     if (e.repeat) return;
     switch (e.code) {
       case 'Space':
-        e.preventDefault(); camera.follow = true; camera.x = sim.pose.x + 31; camera.y = sim.pose.y - 15; break;
+        e.preventDefault(); camera.follow = true; camera.x = sim.pose.x + 31; camera.y = sim.pose.y - 38; break;
       case 'KeyL':
         if (sim.demo && !paused) { sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
         sim.headlights = !sim.headlights;
@@ -230,7 +252,7 @@ function start() {
     mouseX = e.clientX; mouseY = e.clientY; pointer = true;
     if (dragging) {
       camera.x -= (e.clientX - dragX) * canvas.width / bounds.width * renderer.invScale;
-      camera.y -= (e.clientY - dragY) * canvas.height / bounds.height * renderer.invScale / SQUASH;
+      camera.y -= (e.clientY - dragY) * canvas.height / bounds.height * renderer.invScale / world.projection.squash;
       dragX = e.clientX; dragY = e.clientY;
       return;
     }
@@ -254,6 +276,10 @@ function start() {
       pick(e.clientX, e.clientY);
       sim.targetX = clamp(aim[0], 17, WORLD_W - 17); sim.targetY = clamp(aim[1], 17, WORLD_H - 17);
       sim.target = true;
+    } else if (e.button === 0) {
+      if (sim.demo && !paused) { sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
+      pick(e.clientX, e.clientY);
+      sim.destruction.request(aim[0], aim[1]);
     }
   });
   function stopPan() { dragging = false; field.classList.remove('panning'); }
@@ -266,6 +292,11 @@ function start() {
   azimuth.addEventListener('input', () => { renderer.lighting.manualAzimuth = Number(azimuth.value); hudDirty = true; });
   elevation.addEventListener('input', () => { renderer.lighting.manualElevation = Number(elevation.value); hudDirty = true; });
 
+  cameraAngle.value = world.projection.elevation.toFixed(0);
+  cameraAngleValue.textContent = cameraAngle.value + '°';
+  cameraAngle.addEventListener('input', () => { cameraAngleValue.textContent = cameraAngle.value + '°'; });
+  cameraAngle.addEventListener('change', () => { renderer.setCameraElevation(Number(cameraAngle.value)); render(1); hudDirty = true; });
+
   if (inspect) {
     const state = () => ({
       tick: sim.tick, x: sim.pose.x, y: sim.pose.y, heading: sim.pose.heading, turret: sim.pose.turret, speed: sim.velocity,
@@ -275,15 +306,59 @@ function start() {
       leftTracks: sim.tracks.left, rightTracks: sim.tracks.right, wetTracks: sim.tracks.wetStamps, lighting: sim.lighting, headlights: sim.headlights,
       effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, metrics: { ...renderer.metrics },
       camera: { ...camera }, simTime,
+      pitch: sim.pose.pitch, roll: sim.pose.roll, blocked: sim.blocked, recoil: sim.destruction.recoil,
+      landHits: sim.destruction.landHits, waterHits: sim.destruction.waterHits, shoreHits: sim.destruction.shoreHits,
+      fired: sim.destruction.fired, projectiles: sim.destruction.activeShots, impactParticles: sim.destruction.activeFragments,
+      particleCapacity: sim.destruction.fragments.length / 12, lastImpact: [sim.destruction.lastX, sim.destruction.lastY, sim.destruction.lastZ],
+      edit: world.lastEdit, revision: world.revision, atlasSamples: world.atlasSamples, editMs: world.editMs,
+      peakEditMs: sim.destruction.peakEditMs, projectileMs: sim.destruction.projectileMs, impactParticleMs: sim.destruction.particleMs,
+      vehiclePixels: renderer.vehiclePixels(), occludedChassis: occludedChassis(),
       litPixels: renderer.beam.reduce((n, v) => n + Number(v > 3), 0),
     });
+    function occludedChassis() {
+      let hidden = 0;
+      const p = sim.pose;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+        const x = p.x + i * 7, y = p.y + j * 7, z = p.z + 7;
+        const sx = Math.floor(renderer.projectX(x)), sy = Math.floor(renderer.projectY(y,z));
+        if (sx < 0 || sx >= renderer.width || sy < 0 || sy >= renderer.height) continue;
+        if (renderer.terrainDepthAt(sx,sy) > renderer.depth(y,z) + 1.7) hidden++;
+      }
+      return hidden;
+    }
+    const query = (x: number, y: number) => {
+      const normal = new Float32Array(3);
+      world.surfaceNormal(x, y, normal);
+      return { ground: world.groundElevation(x,y), visible: world.visibleSurfaceElevation(x,y),
+        water: world.waterDepth(x,y), waterSurface: world.waterSurfaceElevation(x,y), material: world.groundMaterial(x,y),
+        surface: world.surface(x,y), normal: [...normal], pass: world.traversability(x,y),
+        chunkRevision: world.chunks[(x >> 5) + (y >> 5) * (WORLD_W / 32)]?.revision };
+    };
     Object.assign(window, { ironMeadow: {
-      state,
+      state, clock: () => sim.tick, terrain: query,
+      canStep(x: number, y: number, tx: number, ty: number) { return world.canStep(x,y,tx,ty); },
+      impact(x: number, y: number) {
+        if (!paused) throw new Error('Impact requires paused inspection mode');
+        sim.destruction.impact(x,y);
+        render(1);
+        return state();
+      },
+      cameraAt(x: number, y: number, zoom: number) {
+        if (!paused) throw new Error('Camera changes require paused inspection mode');
+        Object.assign(camera, { x, y, zoom, follow: false });
+        render(1);
+      },
+      sampleProjection(x: number, y: number) {
+        const out = new Float64Array(3), z = world.visibleSurfaceElevation(x,y);
+        const sx = renderer.projectX(x), sy = renderer.projectY(y,z);
+        renderer.unproject(sx, sy, out);
+        return { input: [x,y,z], screen: [sx,sy], picked: [...out], hitScreen: [renderer.projectX(out[0]), renderer.projectY(out[1],out[2])] };
+      },
       seek(seconds: number) {
         if (!paused) throw new Error('Seek requires paused inspection mode');
         reset();
-        sim.demo = true;
-        const end = clamp(Math.round(seconds * 60), 0, 1800);
+        sim.demo = demoMode || 'drive';
+        const end = clamp(Math.round(seconds * 60), 0, 2700);
         for (let n = 0; n < end; n++) step();
         render(1);
         renderHUD(0);

@@ -7,15 +7,15 @@ import { groundPalette } from './world';
 export const LIGHT_NAMES = ['Sunny afternoon', 'Golden hour', 'Moonlit night'] as const;
 export const LIGHT_CLOCK = ['14:35', '18:52', '23:16'] as const;
 const PRESETS = [
-  { azimuth: 221, elevation: 48, red: 1.12, green: 1.10, blue: .96, key: .23, fill: 8, shadow: .94 },
-  { azimuth: 243, elevation: 21, red: 1.32, green: .98, blue: .70, key: .27, fill: 9, shadow: 1.12 },
-  { azimuth: 308, elevation: 37, red: .34, green: .48, blue: .74, key: .16, fill: 8, shadow: .62 },
+  { azimuth: 221, elevation: 48, red: 1.05, green: 1.10, blue: 1.07, key: .23, fill: 8, shadow: .94 },
+  { azimuth: 243, elevation: 21, red: 1.28, green: 1.03, blue: .88, key: .27, fill: 9, shadow: 1.12 },
+  { azimuth: 308, elevation: 37, red: .39, green: .51, blue: .94, key: .16, fill: 8, shadow: .62 },
 ];
 
 export const LEAF_COLORS: RGB[] = [
-  [58, 91, 56], [70, 104, 57], [79, 111, 58], [91, 118, 60], [103, 127, 62],
-  [117, 137, 67], [132, 145, 71], [147, 151, 77], [163, 159, 83], [179, 167, 91],
-  [226, 211, 138], [162, 134, 174], [231, 173, 78],
+  [32, 99, 83], [36, 115, 82], [44, 127, 82], [56, 144, 83], [73, 157, 82],
+  [95, 176, 78], [126, 190, 75], [156, 201, 79], [192, 213, 82], [229, 218, 91],
+  [238, 103, 169], [157, 113, 233], [255, 203, 86],
 ];
 
 export class Lighting {
@@ -39,6 +39,11 @@ export class Lighting {
   headlights = false;
   normalScale = 1;
   vehicleShade = 0;
+  blastLight = 0;
+  blastX = 0;
+  blastY = 0;
+  blastZ = 1;
+  charge = 1;
 
   update(state: number) {
     const value = Math.round(clamp(state, 0, 2) * 120) / 120;
@@ -78,14 +83,21 @@ export class Lighting {
   }
 
   shade = (r: number, g: number, b: number, nx: number, ny: number, nz: number, mat: number, emission: number, l: Light) => {
-    if (emission && this.headlights) return rgba(255, 242, 174);
+    if (emission) {
+      if (r > 200 && g < 185) return rgba(241 + (1 - this.charge) * 14, 114 + (1 - this.charge) * 83, 63);
+      const charge = .76 + this.charge * .24;
+      return rgba(r * charge + (this.headlights ? 23 : 8), g * charge + 13, b * charge + 22);
+    }
     const ndl = (nx * l.lx + ny * l.ly + nz * l.lz) * this.normalScale;
     const ndh = (nx * l.hx + ny * l.hy + nz * l.hz) * this.normalScale;
     const spec = mat === MAT_CHROME ? Math.max(0, ndh - .76) * 101 :
       mat === MAT_GLASS ? Math.max(0, ndh - .73) * 78 : mat === MAT_SATIN ? Math.max(0, ndh - .77) * 41 : 0;
     const f = .82 + (ndl > .55 ? 1 : ndl > .20 ? .55 : ndl > -.25 ? .06 : -.55) * this.key - this.vehicleShade;
-    return rgba((r * f + spec) * this.red + this.fill,
-      (g * (f * .94 + .06) + spec) * this.green + this.fill,
-      (b * (f * .76 + .24) + spec) * this.blue + this.fill + 3);
+    const flash = this.blastLight * Math.max(.08,
+      (nx * this.blastX + ny * this.blastY + nz * this.blastZ) * this.normalScale) * .74;
+    const red = (r * f + spec * 1.25) * this.red + this.fill;
+    const green = (g * (f * .94 + .06) + spec * 1.23) * this.green + this.fill;
+    const blue = (b * (f * .71 + .29) + spec * 1.33) * this.blue + this.fill + 7;
+    return rgba(red + (255 - red) * flash, green + (255 - green) * flash * .73, blue + (255 - blue) * flash * .39);
   };
 }

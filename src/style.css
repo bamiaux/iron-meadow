@@ -145,3 +145,17 @@ kbd { background: #1a2a2166; color: #e3d8ad; padding: 2px 4px; border: 1px solid
   .condition .sun-icon { font-size: 15px; }
   .condition strong { font-size: 10px; }
 }
+
+:root { --brass: #93e8df; --muted: #9fb3d1; --line: #5da8ba; --surface: rgba(15, 23, 52, .94); color: #e8f4ec; }
+.identity { border-color: #78eaff; background: linear-gradient(90deg, #121b37f5 65%, #152b46ae); }
+.identity p { color: #89d8ec; }
+.emblem { background: #81eced; }
+.emblem::before { background: #182950; }
+.emblem i, .online { background: #81eced; }
+.panel { border-color: #8190b67a; }
+.hints { background: #131d38e8; }
+#charge { height: 5px; width: 23px; margin-left: auto; background: #273955; position: relative; }
+#charge::after { content: ''; position: absolute; inset: 0; background: #71eff1; transform: scaleX(var(--charge, 1)); transform-origin: left; }
+#lamp-indicator { margin-left: 0; }
+.debug { max-height: calc(100vh - 106px); overflow: auto; }
+.vehicle-id strong { white-space: nowrap; letter-spacing: .075em; }
