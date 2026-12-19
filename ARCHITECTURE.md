@@ -113,3 +113,37 @@ On a host with a browser-visible hardware adapter, run `just gpu-info`, then `ni
 ### Follow-ups outside P3
 
 #1–#5 cover controls, playback, diagnostics, presets and capture UI. #9 then #10 cover soil conservation, deposition, connected flooding and dam overflow. Later compare simple bounce against radiance cascades only if warranted. Hierarchical occupancy, slab distance fields, full volumetric terrain and a native rewrite are outside this milestone.
+
+## Honami
+
+Can a viewer locate an invisible twin rotor, follow its travel and tell when it leaves from the grass alone? Test at 640×360 and 1× with no HUD, aircraft, shadows of aircraft, markers or particles. This is a visual approximation of canopy waves and rotor outwash. It makes no claim of aerodynamic fidelity.
+
+### Isolation and replay
+
+Use `?renderer=ply2d&scene=honami` on a separate branch from main. Confirm the CPU path. Pin seed, camera and sunlight over dry grass. Keep a matched original wind control, exclude vehicle influence and avoid advancing gameplay. Step an independent fixed visual clock, reset all history before replay and allow absolute freeze. Leave normal driving, tracks, explosions, terrain ownership, picking, WebGPU, #34 and the P4 baseline unchanged.
+
+### Wind and response
+
+- Iron Meadow owns a world-space horizontal vector field. Combine seeded travelling gusts with a persistent residual. Backtrace and bilinearly sample the previous grid into a second preallocated buffer, dissipate and inject local forces. Use ambient inflow at borders. Test bounded finite values and no wraparound.
+- Approximate outwash with smooth radial rings plus opposite tangential velocities. Vary radius and strength with scripted height. After shutdown only the residual and plant response persist above ambient.
+- Reuse the spring response in `src/vegetation.ts` where practical. Separate fast air motion, delayed tuft bending and slow track compression. Share a seeded stiffness within a tuft with small blade variations. No independent random frame noise.
+- Extend `drawGrass` in `src/renderer.ts` locally. Keep short blades cheap, curve taller blades with fixed roots and approximate length conservation. Maintain depth, contact and tip lighting. Let tilt move patches of light even below one pixel of displacement. Sample the same wind for optional pollen. No library fork or GPU port required.
+
+### Fixed sequence
+
+| Seconds | Visible behavior |
+|---|---|
+| 0–5 | Light breeze |
+| 5–10 | Diagonal gust |
+| 10–15 | Uneven travelling bands |
+| 15–20 | Two opposing vortices form |
+| 20–25 | Descent strengthens outwash |
+| 25–30 | Pair moves laterally |
+| 30–35 | Lift off and stop injection |
+| 35–45 | Damped recovery to ambient |
+
+### Evidence
+
+Replay matching seeds at different display cadences. Compare control and treatment at identical times, inspect motion at native zoom and report seams, shimmer, sliding roots and recovery. Record CPU frame-time median and p95, environment and visible blade count in PERFORMANCE.md. Keep human legibility separate from automated repeatability. No long video exports. Keep the experiment optional pending review.
+
+GitHub issues #35 through #48 contain the individual checks. Start with [the CPU control](https://github.com/bamiaux/iron-meadow/issues/35).
