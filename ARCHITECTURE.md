@@ -30,4 +30,38 @@ The renderer exposes a diagnostic surface sample. For terrain it returns the alb
 
 Contact darkness and chassis occlusion use the actual terrain receiver. Directional vehicle shadows use a low-resolution ply2d pass of the articulated volumes in light space. Each terrain or water receiver looks up its own projected light ray and compares depth, so the hull and turret can cast across a slope or disappear behind its crest.
 
-A future WebGPU experiment can consume the authoritative fields and source voxel materials, rasterize visible terrain into deferred attachments, and evaluate hierarchical column occupancy as a separate backend. The current browser renderer and collision system require no graph traversal, volumetric acceleration structure, or real-time global illumination dependency.
+## P3 — Browser WebGPU and driving (planned, #8)
+
+Baseline P2 is 6e7517b. The preceding sections describe the CPU implementation. Keep it playable throughout. Work sequentially through #11, #12, #6, #13 and #7, then report on #8. Preserve existing demos, controls, diagnostics and the static Vite build. One branch and one integrated PR are sufficient.
+
+### #11 — Input before graphics
+
+Record the current driving baseline. Feed keyboard and input replays through the same controller. Scripted pose demos are useful for visuals but cannot qualify handling. Normalize screen directions including diagonals, project onto the ground, and decouple desired velocity from chassis yaw. Remove the hard angle gate. Choose automatic forward/reverse with hysteresis. Keep suspension, track travel, collision footprint and rotation consistent with actual movement. Avoid sustained sideways skating. Preserve independent aim, fire and move orders.
+
+On flat grass test 100 ms taps from rest across eight directions and multiple hull headings. Target visible progress within 100 ms, braking within 200 ms on release and predictable reversals. These are tuning targets. Measure first displacement and stopping distance, check walls, slopes, water and manual takeover. Play the build.
+
+### #12 — One world, two renderers
+
+Use TypeScript, WebGPU and WGSL in the browser. Expose ?renderer=ply2d and ?renderer=webgpu. Keep ply2d as default pending review. Show the actual backend and fallback reason. Handle missing adapters and device loss. Never count fallback frames as WebGPU evidence.
+
+Share fixed-step simulation, asset descriptions, seeded inputs and world queries. Keep collision and water independent of rendering. Use an orthographic 3D camera and a depth-tested GPU pipeline. Render the editable heightfield with local updates, articulated voxel-derived geometry, scenery, grass, water, projectiles and effects. Verify steep faces, dry depressions, shoreline transitions, tracks, terrain picking and partial ridge occlusion. Preserve the existing editable terrain and environmental dynamics.
+
+Prefer a compact deferred opaque pass with albedo/material, normal, depth and emission. Keep IDs where needed. Resolve transparency separately. Choose formats by measured need. No CPU full-frame readback in normal play. A GPU upscale of the CPU frame does not qualify.
+
+### #6 and #13 — Art direction and depth
+
+The result should read as dense original 2D pixel art at gameplay zoom. Aim for weathered industrial science fiction in a lush, gently moving landscape. Build machinery and animation procedurally. Use chipped ivory plates, deep cool recesses, layered moving parts and selective cyan or amber accents. Stagger radar, antenna, vents, fans and lights. Give braking, firing and cooling distinct secondary motion.
+
+Separate roof, sidewalls, tracks and turret by value. Cast the turret shadow onto the hull and the vehicle silhouette onto uneven ground and foliage. Add tight tread contacts, ambient occlusion and restrained ground/sky bounce. Use material-specific hue ramps, selective contours, stable world/object dithering and nearest presentation at 640×360. Preserve alternate resolutions. Avoid faceted low-poly surfaces, blanket blur and noisy highlights. Check slow cannon rotation and zoom for shimmer. Keep fire luminous, late smoke irregular and charcoal-black, soil fragments visually distinct.
+
+### #7 and #8 — Evidence and decision
+
+Capture 30 seconds at ?demo=idle with fixed camera, parked vehicle and no input or explosions. Coordinate tall grass, flowers, trees, water and drifting particles through wind. Show gradual recovery behind tracks in the driving clip.
+
+Compare identical seeds, ticks, camera and lighting across both backends. Also compare against P2 for handling and tank readability. Include tap/reversal input, slow turret sweep, slope, ford and dusk/night impacts. Test simulation parity, build and run browser tests. Document adapter, browser, resolution, P50/P95/P99, CPU time, GPU time when supported and memory estimates in PERFORMANCE.md. Target 60 FPS at 640×360. Distinguish software and hardware adapters. If hardware is unavailable, report the gap and provide reproducible commands.
+
+Make matched images and short clips accessible for review via the PR or linked artifacts. Ignored local paths alone are insufficient. State which renderer should ship and why. Leave the default switch and merge for review.
+
+### Follow-ups outside P3
+
+#1–#5 cover controls, playback, diagnostics, presets and capture UI. #9 then #10 cover soil conservation, deposition, connected flooding and dam overflow. Later compare simple bounce against radiance cascades only if warranted. Hierarchical occupancy, slab distance fields, full volumetric terrain and a native rewrite are outside this milestone.
