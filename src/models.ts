@@ -134,8 +134,65 @@ export function vehicleModels() {
     }
     tracks.push(a.build({ normals: true }));
   }
+  const radar = createVolume(15, 15, 19)
+    .fillCylinder(7, 7, 0, 3, 5, navy, MAT_SATIN)
+    .fillBox(6, 6, 3, 8, 8, 13, steel, MAT_SATIN)
+    .fillCylinder(7, 7, 12, 14, 6, voidBlue, MAT_SATIN)
+    .fillCylinder(7, 7, 14, 15, 4, bevel, MAT_CHROME)
+    .set(7, 7, 18, cyan, MAT_GLASS, true);
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4, x = Math.round(7 + Math.cos(a) * 4), y = Math.round(7 + Math.sin(a) * 4);
+    radar.set(x, y, 15, i % 2 ? stripe : ceramic, MAT_SATIN);
+  }
+  const antenna = createVolume(7, 7, 27)
+    .fillCylinder(3, 3, 0, 4, 3, navy, MAT_SATIN)
+    .fillBox(3, 3, 4, 3, 3, 23, steel, MAT_CHROME)
+    .fillBox(2, 2, 22, 4, 4, 24, ceramic, MAT_SATIN)
+    .fillSphere(3, 3, 25, 2, cyan, MAT_GLASS, true);
+  const fan = createVolume(13, 13, 6)
+    .fillCylinder(6, 6, 0, 2, 6, voidBlue, MAT_SATIN)
+    .fillCylinder(6, 6, 2, 3, 2, bevel, MAT_CHROME);
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2;
+    for (let r = 2; r <= 5; r++) {
+      const x = Math.round(6 + Math.cos(a) * r), y = Math.round(6 + Math.sin(a) * r);
+      fan.fillBox(x - (Math.abs(Math.cos(a)) > .5 ? 1 : 0), y - (Math.abs(Math.sin(a)) > .5 ? 1 : 0), 3,
+        x + (Math.abs(Math.cos(a)) > .5 ? 1 : 0), y + (Math.abs(Math.sin(a)) > .5 ? 1 : 0), 4, r === 5 ? cyan : steel, MAT_SATIN);
+    }
+  }
+  const statusLights = [cyan, vent, lens].map((color, i) => {
+    const light = createVolume(5, 5, 5);
+    light.fillCylinder(2, 2, 0, 2, 2, navy, MAT_SATIN)
+      .fillSphere(2, 2, 3, 2, color, MAT_GLASS, true);
+    return light.build({ normals: true, name: `status-${i}` });
+  });
+  const brakeLights = createVolume(31, 4, 5)
+    .fillBox(4, 1, 1, 10, 2, 3, [67, 25, 43], MAT_GLASS)
+    .fillBox(20, 1, 1, 26, 2, 3, [67, 25, 43], MAT_GLASS)
+    .fillBox(5, 1, 2, 9, 2, 3, [255, 62, 54], MAT_GLASS, true)
+    .fillBox(21, 1, 2, 25, 2, 3, [255, 62, 54], MAT_GLASS, true);
   return { hull: b.build({ normals: true }), lamps: lamp.build({ normals: true }),
-    turret: t.build({ normals: true }), gun: gun.build({ normals: true }), tracks };
+    turret: t.build({ normals: true }), gun: gun.build({ normals: true }), tracks, radar: radar.build({ normals: true }),
+    antenna: antenna.build({ normals: true }), fan: fan.build({ normals: true }), statusLights, brakeLights: brakeLights.build({ normals: true }) };
+}
+
+export interface VehicleAnimation {
+  radarAngle: number;
+  antennaPitch: number;
+  antennaRoll: number;
+  fanAngle: number;
+  status: boolean[];
+}
+
+export function vehicleAnimation(time: number, speed: number, cooldown: number): VehicleAnimation {
+  const cooling = clamp(1 - cooldown / .64);
+  return {
+    radarAngle: time * .43,
+    antennaPitch: Math.sin(time * 1.71 + .4) * .026 + Math.sin(time * .83 + speed * .09) * .014,
+    antennaRoll: Math.sin(time * 1.19 + 1.8) * .024 + Math.cos(time * .67 + speed * .11) * .012,
+    fanAngle: time * (3.4 + cooling * 17),
+    status: [Math.sin(time * 2.71 + .2) > .52, Math.sin(time * 1.83 + 2.1) > .68, Math.sin(time * 3.17 + 4.4) > .74],
+  };
 }
 
 interface Lobe { x: number; y: number; z: number; rx: number; ry: number; rz: number; tier: number }

@@ -4,8 +4,10 @@ import type { Pose } from './simulation';
 import { WORLD_H, WORLD_W } from './world';
 
 export const VEGETATION_CELL = 8;
-const WIDTH = WORLD_W / VEGETATION_CELL + 1;
-const HEIGHT = WORLD_H / VEGETATION_CELL + 1;
+export const VEGETATION_WIDTH = WORLD_W / VEGETATION_CELL + 1;
+export const VEGETATION_HEIGHT = WORLD_H / VEGETATION_CELL + 1;
+const WIDTH = VEGETATION_WIDTH;
+const HEIGHT = VEGETATION_HEIGHT;
 const AREA = WIDTH * HEIGHT;
 const X = 0, Y = 1, FLAT = 2, VX = 3, VY = 4;
 const DATA = 5;
@@ -103,6 +105,16 @@ export class Vegetation {
     out[0] = mix(mix(field[a],field[b],u),mix(field[c],field[d],u),v);
     out[1] = mix(mix(field[a + 1],field[b + 1],u),mix(field[c + 1],field[d + 1],u),v);
     out[2] = mix(mix(field[a + 2],field[b + 2],u),mix(field[c + 2],field[d + 2],u),v);
+  }
+
+  writeMotion(out: Float32Array) {
+    for (let i = 0; i < AREA; i++) {
+      const source = i * DATA, target = i * 4;
+      out[target] = this.field[source + X];
+      out[target + 1] = this.field[source + Y];
+      out[target + 2] = this.field[source + FLAT];
+      out[target + 3] = 0;
+    }
   }
 
   reset() {

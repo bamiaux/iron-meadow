@@ -11,6 +11,7 @@
 <body>
   <main id="field" aria-label="Iron Meadow simulation">
     <canvas id="world" aria-label="Playable terrain"></canvas>
+    <canvas id="world-webgpu" aria-label="Playable terrain rendered with WebGPU" hidden></canvas>
     <div id="hud">
       <header class="identity">
         <div class="emblem" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -52,6 +53,7 @@
       </aside>
 
       <div class="demo panel" id="demo" hidden><span class="online"></span><strong id="demo-phase"></strong><small id="demo-time"></small></div>
+      <div class="renderer-status panel" id="renderer-status" role="status" aria-live="polite"></div>
     </div>
     <div id="reticle" aria-hidden="true" hidden></div>
     <div id="loading" role="status"><span>IRON MEADOW</span><small>Preparing terrain</small></div>
