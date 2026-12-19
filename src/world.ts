@@ -40,7 +40,7 @@ export const WATER_BASE = 56;
 export const WATER_STONE = 80;
 const CRATER_COLOR = 112, CLIFF_COLOR = 144;
 
-export interface Prop { x: number; y: number; z: number; kind: number; variant: number; size: number; damage: number }
+export interface Prop { x: number; y: number; z: number; kind: number; variant: number; size: number; damage: number; crushed: number }
 export interface Patch { blades: Float32Array; revision: number }
 export interface EditRegion { x0: number; x1: number; y0: number; y1: number; revision: number }
 
@@ -64,6 +64,14 @@ function tableland(x: number, y: number, cx: number, cy: number, rx: number, ry:
 export class World {
   readonly projection = new Projection();
   private readonly ground = new Float32Array(FIELD_W * FIELD_H);
+  private readonly rut = new Uint8Array(FIELD_W * FIELD_H);
+  private rutX0 = FIELD_W;
+  private rutX1 = 0;
+  private rutY0 = FIELD_H;
+  private rutY1 = 0;
+  rutRevision = 0;
+  rutSamples = 0;
+  rutMs = 0;
   private readonly moisture = new Uint8Array(FIELD_W * FIELD_H);
   private readonly material = new Uint8Array(FIELD_W * FIELD_H);
   private readonly soil = new Uint8Array(FIELD_W * FIELD_H);
@@ -88,6 +96,8 @@ export class World {
   readonly atlasDepth = new Float32Array(WORLD_W * ATLAS_H);
   readonly atlasColor = new Uint8Array(WORLD_W * ATLAS_H);
   readonly atlasNormal = new Int8Array(WORLD_W * ATLAS_H * 2);
+  readonly atlasOcclusion = new Uint8Array(WORLD_W * ATLAS_H);
+  private readonly groundOcclusion = new Uint8Array(FIELD_W * FIELD_H);
   readonly atlasWave = new Int32Array(WORLD_W * ATLAS_H);
   readonly chunks: Patch[] = [];
   readonly props: Prop[] = [];
@@ -131,7 +141,8 @@ export class World {
         if (isRiver) {
           this.material[p] = MUD;
           colors[p] = WATER_BASE + clamp((1 - river * .85 + (grain - .5) * .13) * 23, 0, 23);
-        } else if (riverDist < 10 + 7 * small || (riverDist < 27 && roadDist < 15)) {
+        } else if (riverDist < 10 + 7 * small + (x < centers[j] ? 27 * Math.exp(-((y - 910) ** 2) / 680) : 0) ||
+          (riverDist < 27 && roadDist < 15)) {
           this.material[p] = MUD;
           colors[p] = 40 + clamp((.18 + .63 * grain + riverDist / 90) * 15, 0, 15);
         } else if (roadDist < 15 + mid * 9 + small * 7) {
@@ -202,19 +213,19 @@ export class World {
     const place = (x: number, y: number, kind: number, size: number, variant: number) => {
       const z = this.groundElevation(x, y);
       if (x > 12 && y > 12 && x < WORLD_W - 12 && y < WORLD_H - 12 && this.waterDepth(x,y) === 0 && this.traversability(x,y) > .3) {
-        this.props.push({ x, y, z, kind, size, variant, damage: 0 });
+        this.props.push({ x, y, z, kind, size, variant, damage: 0, crushed: 0 });
       }
     };
     for (const [x, y, kind, size, variant] of [
-      [687, 875, 2, .65, 1], [778, 883, 2, .76, 2], [834, 811, 2, .48, 0],
+      [687, 875, 2, .65, 1], [778, 883, 2, .76, 2], [814, 819, 2, .48, 0],
       [741, 775, 3, .92, 0], [802, 727, 4, .94, 0], [911, 920, 4, .70, 1],
       [783, 848, 3, .87, 2], [761, 849, 3, .73, 0], [1087, 904, 3, 1.0, 1],
       [849, 803, 5, 1.13, 1], [880, 811, 5, .82, 2], [895, 817, 5, .80, 0],
       [787, 887, 5, 1.05, 0], [916, 956, 5, 1.08, 0], [927, 957, 5, .74, 1],
       [1090, 760, 5, 1.02, 0], [1099, 731, 5, .84, 1], [726, 901, 5, .72, 2],
       [693, 716, 0, 1.03, 1], [728, 773, 0, .94, 0], [770, 732, 1, 1.05, 2],
-      [668, 665, 0, 1.25, 0], [722, 706, 0, 1.0, 1], [755, 639, 0, .84, 2],
-      [629, 760, 0, .86, 2], [812, 661, 1, 1.1, 1], [801, 706, 2, 1.18, 0],
+      [668, 665, 0, 1.25, 0], [700, 679, 0, 1.0, 1], [718, 633, 0, .84, 2],
+      [629, 760, 0, .86, 2], [812, 661, 1, 1.1, 1], [811, 688, 2, 1.18, 0],
       [673, 903, 2, 1.54, 2], [650, 915, 2, .79, 1], [694, 924, 2,.66, 0], [706, 912, 1, .81, 2],
       [1144, 750, 0, 1.11, 2], [1184, 793, 0, 1.04, 1], [1209, 721, 0, 1.32, 0],
       [1105, 751, 1, 1.24, 1], [1196, 951, 2, 1.42, 0], [1169, 973, 2, .79, 2],
@@ -235,7 +246,7 @@ export class World {
     for (let j = 0; j < CELLS_H; j++) {
       for (let i = 0; i < CELLS_W; i++) {
         const blades: number[] = [];
-        for (let k = 0; k < 109; k++) {
+        for (let k = 0; k < 116; k++) {
           const x = i * CELL + rng() * CELL, y = j * CELL + rng() * CELL;
           const p = this.fieldIndex(x,y), m = this.connection[p] ? WATER : this.material[p];
           if (m === WATER || m === ROCK || (m === MUD && rng() > .095) || (m === DIRT && rng() > .055)) continue;
@@ -243,7 +254,8 @@ export class World {
           const meadow = noise(x / 38, y / 32, 94);
           if (rng() > .65 + clump * .50) continue;
           const wet = this.moisture[p] / 255;
-          const height = 1.1 + rng() * 3.9 + clump * 4 + meadow * 2.4;
+          const patch = smooth((meadow * .82 + clump * .18 - .36) / .37);
+          const height = 1.35 + rng() * 4.3 + clump * 4.7 + meadow * 3 + patch * 7.4;
           const h = height * (m === DIRT ? .50 : .61 + smooth((clump * .65 + meadow * .35 - .28) / .48) * .53);
           let flower = 0;
           const floral = noise(x / 31, y / 24, 632) * .65 + noise(x / 12, y / 15, 182) * .35;
@@ -281,8 +293,58 @@ export class World {
   groundElevation(x: number, y: number) {
     const ix = clamp(x * .5, 0, FIELD_W - 1.001), iy = clamp(y * .5, 0, FIELD_H - 1.001);
     const a = ix | 0, b = iy | 0, p = a + b * FIELD_W;
-    return mix(mix(this.ground[p], this.ground[p + 1], ix - a),
-      mix(this.ground[p + FIELD_W], this.ground[p + FIELD_W + 1], ix - a), iy - b);
+    const u = ix - a, v = iy - b, q = p + FIELD_W;
+    const ground = this.ground, rut = this.rut;
+    return mix(mix(ground[p], ground[p + 1], u), mix(ground[q], ground[q + 1], u), v) -
+      mix(mix(rut[p], rut[p + 1], u), mix(rut[q], rut[q + 1], u), v) * .01;
+  }
+
+  trackDepression(x: number, y: number) { return this.rut[this.fieldIndex(x,y)] * .01; }
+
+  pressTrack(x: number, y: number, heading: number, force: number) {
+    const c = Math.cos(heading), s = Math.sin(heading);
+    const x0 = Math.max(1, Math.floor((x - 6) * .5)), x1 = Math.min(FIELD_W - 2, Math.ceil((x + 6) * .5));
+    const y0 = Math.max(1, Math.floor((y - 6) * .5)), y1 = Math.min(FIELD_H - 2, Math.ceil((y + 6) * .5));
+    for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+      const dx = i * 2 - x, dy = j * 2 - y;
+      const along = (dx * c + dy * s) / 3.5, side = (dy * c - dx * s) / 4.65;
+      const coverage = 1 - along * along - side * side;
+      if (coverage <= .14) continue;
+      const p = i + j * FIELD_W, m = this.material[p];
+      if (this.connection[p] || m === ROCK) continue;
+      const limit = m === MUD ? 178 : m === GRASS ? 109 : m === SOIL ? 88 : 46;
+      const current = this.rut[p];
+      const next = Math.min(limit, current + Math.ceil(coverage * force * (limit - current) * .226));
+      if (next === current) continue;
+      this.rut[p] = next;
+      this.rutX0 = Math.min(this.rutX0,i); this.rutX1 = Math.max(this.rutX1,i);
+      this.rutY0 = Math.min(this.rutY0,j); this.rutY1 = Math.max(this.rutY1,j);
+      this.disturbed.add((i >> 4) + (j >> 4) * CELLS_W);
+    }
+  }
+
+  flushTracks() {
+    if (this.rutX1 < this.rutX0) return;
+    const start = performance.now();
+    const x0 = Math.max(0,this.rutX0 - 2), x1 = Math.min(FIELD_W - 1,this.rutX1 + 2);
+    const y0 = Math.max(0,this.rutY0 - 2), y1 = Math.min(FIELD_H - 1,this.rutY1 + 2);
+    let top = Infinity, bottom = -Infinity;
+    for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+      const y = j * 2, p = i + j * FIELD_W;
+      const before = this.projection.plane(y,this.ground[p]);
+      const after = this.projection.plane(y,this.ground[p] - this.rut[p] * .01);
+      top = Math.min(top,before,after); bottom = Math.max(bottom,before,after);
+    }
+    this.normals(x0,x1,y0,y1);
+    const l = Math.max(0,x0 * 2 - 2), r = Math.min(WORLD_W - 1,x1 * 2 + 2);
+    const previousSamples = this.atlasSamples;
+    this.rasterRegion(l,r,top - 4,bottom + 4);
+    this.rutSamples = this.atlasSamples;
+    this.atlasSamples = previousSamples;
+    this.updateRoots(l,r,y0 * 2 - 2,y1 * 2 + 2,false);
+    this.rutX0 = FIELD_W; this.rutX1 = 0; this.rutY0 = FIELD_H; this.rutY1 = 0;
+    this.rutRevision++;
+    this.rutMs = performance.now() - start;
   }
 
   surfaceNormal(x: number, y: number, out: Float32Array) {
@@ -311,9 +373,14 @@ export class World {
   private normals(x0: number, x1: number, y0: number, y1: number) {
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const i = x + y * FIELD_W;
-      this.nx[i] = clamp((this.ground[Math.max(0, i - 1)] - this.ground[Math.min(this.ground.length - 1, i + 1)]) * 16.25, -127, 127);
-      this.ny[i] = clamp((this.ground[Math.max(0, i - FIELD_W)] -
-        this.ground[Math.min(this.ground.length - 1, i + FIELD_W)]) * 16.25, -127, 127);
+      const l = x > 0 ? i - 1 : i, r = x < FIELD_W - 1 ? i + 1 : i;
+      const t = y > 0 ? i - FIELD_W : i, b = y < FIELD_H - 1 ? i + FIELD_W : i;
+      const g = this.ground, rut = this.rut;
+      this.nx[i] = clamp((g[l] - g[r] - (rut[l] - rut[r]) * .01) * 16.25, -127, 127);
+      this.ny[i] = clamp((g[t] - g[b] - (rut[t] - rut[b]) * .01) * 16.25, -127, 127);
+      const center = g[i] - rut[i] * .01;
+      const crowding = (g[l] + g[r] + g[t] + g[b] - (rut[l] + rut[r] + rut[t] + rut[b]) * .01) * .25 - center;
+      this.groundOcclusion[i] = clamp(crowding * 38, 0, 126);
     }
   }
 
@@ -362,6 +429,7 @@ export class World {
             atlasWave[i] = water ? (x >> 2) + (sourceY >> 2) * (WORLD_W / 4) : -1;
             atlasNormal[i * 2] = water ? 0 : this.nx[f];
             atlasNormal[i * 2 + 1] = water ? 0 : this.ny[f];
+            this.atlasOcclusion[i] = water ? 0 : this.groundOcclusion[f];
             atlasColor[i] = this.colorAt(x, wy, sy, f, water, z);
           }
         }
@@ -378,6 +446,7 @@ export class World {
       atlasDepth[i] = view.depth(wy, 0);
       atlasColor[i] = this.colorAt(x, wy, y, f, false, 0);
       atlasNormal[i * 2] = atlasNormal[i * 2 + 1] = 0;
+      this.atlasOcclusion[i] = 0;
     }
   }
 
@@ -451,22 +520,27 @@ export class World {
     this.lastEdit = { x0: l, x1: r, y0: Math.floor(top) - 6, y1: Math.ceil(bottom) + 6, revision: this.revision };
     this.rasterRegion(l, r, this.lastEdit.y0, this.lastEdit.y1);
     this.refreshWater(l, r, y0 * 2 - 4, y1 * 2 + 4);
-    for (let j = Math.max(0, (y0 * 2 - 2) >> 5); j <= Math.min(CELLS_H - 1, (y1 * 2 + 2) >> 5); j++) {
-      for (let i = l >> 5; i <= r >> 5; i++) {
-        const patch = this.chunks[i + j * CELLS_W];
-        if (!patch) continue;
-        patch.revision = this.revision;
-        for (let k = 0; k < patch.blades.length; k += BLADE_STRIDE) {
-          const x = patch.blades[k], y = patch.blades[k + 1];
-          patch.blades[k + 2] = this.groundElevation(x,y);
-          patch.blades[k + 7] = this.damageAt(x,y);
-        }
-      }
-    }
+    this.updateRoots(l,r,y0 * 2 - 2,y1 * 2 + 2,true);
     for (const prop of this.props) {
       if (prop.x < l || prop.x > r || prop.y < y0 * 2 - 2 || prop.y > y1 * 2 + 2) continue;
       prop.z = this.groundElevation(prop.x, prop.y);
       prop.damage = this.damageAt(prop.x, prop.y);
+    }
+  }
+
+  private updateRoots(l: number, r: number, top: number, bottom: number, crater: boolean) {
+    for (let j = Math.max(0,top >> 5); j <= Math.min(CELLS_H - 1,bottom >> 5); j++) {
+      for (let i = l >> 5; i <= r >> 5; i++) {
+        const patch = this.chunks[i + j * CELLS_W];
+        if (!patch) continue;
+        if (crater) patch.revision = this.revision;
+        for (let k = 0; k < patch.blades.length; k += BLADE_STRIDE) {
+          const x = patch.blades[k], y = patch.blades[k + 1];
+          if (x < l || x > r || y < top || y > bottom) continue;
+          patch.blades[k + 2] = this.groundElevation(x,y);
+          if (crater) patch.blades[k + 7] = this.damageAt(x,y);
+        }
+      }
     }
   }
 
@@ -492,6 +566,7 @@ export class World {
         for (let iy = b; iy < Math.min(b + 16, FIELD_H); iy++) for (let ix = a; ix < Math.min(a + 16, FIELD_W); ix++) {
           const i = iy * FIELD_W + ix, old = this.projection.plane(iy * 2, this.visibleSurfaceElevation(ix * 2, iy * 2));
           this.ground[i] = this.baseGround[i]; this.material[i] = this.baseMaterial[i]; this.moisture[i] = this.baseMoisture[i];
+          this.rut[i] = 0;
           this.soil[i] = this.baseSoil[i];
           this.vegetation[i] = this.scorch[i] = 0;
           const restored = this.projection.plane(iy * 2, this.visibleSurfaceElevation(ix * 2, iy * 2));
@@ -501,6 +576,9 @@ export class World {
       this.refresh(Math.max(0,x0 - 2), Math.min(FIELD_W - 1, x1 + 2),
         Math.max(0,y0 - 2), Math.min(FIELD_H - 1, y1 + 2), top - 8, bottom + 8);
     }
+    this.rutX0 = FIELD_W; this.rutX1 = 0; this.rutY0 = FIELD_H; this.rutY1 = 0;
+    this.rutRevision = this.rutSamples = this.rutMs = 0;
+    for (const prop of this.props) prop.crushed = 0;
     this.revision = 0;
     this.lastEdit = null;
     this.editMs = this.atlasSamples = 0;

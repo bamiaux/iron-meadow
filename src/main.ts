@@ -3,6 +3,7 @@ import { LIGHT_CLOCK, LIGHT_NAMES } from './lighting';
 import { clamp, mix } from './math';
 import { Renderer, phaseTime } from './renderer';
 import type { Camera } from './renderer';
+import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
 
@@ -10,7 +11,7 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const canvas = byId<HTMLCanvasElement>('world');
 const params = new URLSearchParams(location.search);
 const demoParam = params.get('demo');
-const demoMode = demoParam === 'destruction' || demoParam === 'verticality' ? demoParam : demoParam === '1' ? 'drive' : false;
+const demoMode = demoParam === 'destruction' || demoParam === 'verticality' || demoParam === 'polish' ? demoParam : demoParam === '1' ? 'drive' : false;
 const inspect = params.get('inspect') === '1';
 const paused = inspect && params.get('paused') === '1';
 
@@ -47,6 +48,7 @@ function start() {
   const initialCamera = { ...camera };
   const fixedRidgeCamera = { x: 797, y: 689, zoom: 1.08, follow: false };
   if (demoMode === 'verticality') Object.assign(camera, fixedRidgeCamera);
+  if (demoMode === 'polish') camera.follow = false;
   const keys = new Set<string>();
   const aim = new Float64Array(3);
   let bounds = canvas.getBoundingClientRect();
@@ -86,6 +88,7 @@ function start() {
     canvas.style.cursor = '';
     sim.demo = demoMode;
     Object.assign(camera, demoMode === 'verticality' ? fixedRidgeCamera : initialCamera);
+    if (demoMode === 'polish') camera.follow = false;
     zoomTarget = camera.zoom;
     mapRevision = -1;
     renderer.lighting.manualAzimuth = renderer.lighting.manualElevation = null;
@@ -95,6 +98,15 @@ function start() {
   };
 
   function updateCamera(dt: number) {
+    if (sim.demo === 'polish' && sim.polishIndex >= 0) {
+      const scene = POLISH_SCENES[sim.polishIndex];
+      const age = sim.tick * STEP - scene.start;
+      camera.x = scene.cx + (sim.polishIndex === 6 ? Math.sin(age * .62) * 27 : 0);
+      camera.y = scene.cy + (sim.polishIndex === 6 ? Math.sin(age * .77) * 13 : 0);
+      camera.zoom = sim.polishIndex === 6 ? age < 2.65 ? .91 : age < 5.3 ? 1.36 : 1.72 : scene.zoom;
+      if (sim.polishIndex === 5 && age >= 3.25) { camera.x = 826; camera.y = 710; camera.zoom = 1.27; }
+      return;
+    }
     if (camera.follow) {
       const t = 1 - Math.exp(-dt * 4.1);
       const lookX = 23 + Math.cos(sim.pose.heading) * 8 + Math.cos(sim.pose.heading) * sim.velocity * .29;
@@ -109,13 +121,14 @@ function start() {
   }
 
   const driveInput = () => {
-    const forward = keys.has('KeyW') || keys.has('KeyZ') || keys.has('ArrowUp');
-    const backward = keys.has('KeyS') || keys.has('ArrowDown');
+    const up = keys.has('KeyW') || keys.has('KeyZ') || keys.has('ArrowUp');
+    const down = keys.has('KeyS') || keys.has('ArrowDown');
     const left = keys.has('KeyA') || keys.has('KeyQ') || keys.has('ArrowLeft');
     const right = keys.has('KeyD') || keys.has('ArrowRight');
-    sim.throttle = Number(forward) - Number(backward);
-    sim.steer = Number(right) - Number(left);
-    if (forward || backward || left || right) sim.target = false;
+    const x = Number(right) - Number(left), y = (Number(down) - Number(up)) / world.projection.squash;
+    const length = Math.hypot(x,y) || 1;
+    sim.inputX = x / length; sim.inputY = y / length;
+    if (x || y) sim.target = false;
   };
 
   function pick(clientX: number, clientY: number) {
@@ -135,8 +148,9 @@ function start() {
     charge.style.setProperty('--charge', String(1 - sim.destruction.cooldown / .64));
     if (sim.demo) {
       const timeline = sim.demo === 'verticality' ? ridgePhases : sim.demo === 'destruction' ? newPhases : phases;
-      const duration = sim.demo === 'verticality' ? 39 : sim.demo === 'destruction' ? 34 : 30;
-      phaseLabel.textContent = timeline[Math.min(timeline.length - 1, Math.floor(sim.tick * STEP * timeline.length / duration))];
+      const duration = sim.demo === 'polish' ? POLISH_DURATION : sim.demo === 'verticality' ? 39 : sim.demo === 'destruction' ? 34 : 30;
+      phaseLabel.textContent = sim.demo === 'polish' ? POLISH_SCENES[Math.max(0,sim.polishIndex)].name :
+        timeline[Math.min(timeline.length - 1, Math.floor(sim.tick * STEP * timeline.length / duration))];
       demoTime.textContent = Math.min(duration, Math.floor(sim.tick * STEP)).toString().padStart(2, '0') + '/' + duration;
     }
     if (!hud.hidden) {
@@ -219,14 +233,14 @@ function start() {
     if ((e.target as HTMLElement).tagName === 'INPUT' && !e.code.startsWith('F') && e.code !== 'Escape') return;
     if (driving.includes(e.code)) {
       keys.add(e.code); e.preventDefault();
-      if (sim.demo && !paused) { sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
+      if (sim.demo && !paused) { if (sim.demo === 'polish') { camera.follow = true; zoomTarget = camera.zoom; } sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
     }
     if (e.repeat) return;
     switch (e.code) {
       case 'Space':
         e.preventDefault(); camera.follow = true; camera.x = sim.pose.x + 31; camera.y = sim.pose.y - 38; break;
       case 'KeyL':
-        if (sim.demo && !paused) { sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
+        if (sim.demo && !paused) { if (sim.demo === 'polish') { camera.follow = true; zoomTarget = camera.zoom; } sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
         sim.headlights = !sim.headlights;
         break;
       case 'KeyT':
@@ -272,12 +286,12 @@ function start() {
       field.classList.add('panning');
     } else if (e.button === 2) {
       e.preventDefault();
-      if (sim.demo && !paused) { sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
+      if (sim.demo && !paused) { if (sim.demo === 'polish') { camera.follow = true; zoomTarget = camera.zoom; } sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
       pick(e.clientX, e.clientY);
       sim.targetX = clamp(aim[0], 17, WORLD_W - 17); sim.targetY = clamp(aim[1], 17, WORLD_H - 17);
       sim.target = true;
     } else if (e.button === 0) {
-      if (sim.demo && !paused) { sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
+      if (sim.demo && !paused) { if (sim.demo === 'polish') { camera.follow = true; zoomTarget = camera.zoom; } sim.demo = false; lightTarget = Math.round(sim.lighting); demoLabel.hidden = true; }
       pick(e.clientX, e.clientY);
       sim.destruction.request(aim[0], aim[1]);
     }
@@ -305,8 +319,11 @@ function start() {
       particles: sim.particles.active, spray: sim.particles.totalSpray, maxSpray: sim.maxSpray, tracks: sim.tracks.active,
       leftTracks: sim.tracks.left, rightTracks: sim.tracks.right, wetTracks: sim.tracks.wetStamps, lighting: sim.lighting, headlights: sim.headlights,
       effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, metrics: { ...renderer.metrics },
-      camera: { ...camera }, simTime,
-      pitch: sim.pose.pitch, roll: sim.pose.roll, blocked: sim.blocked, recoil: sim.destruction.recoil,
+      camera: { ...camera }, simTime, showcase: sim.polishIndex, rutRevision: world.rutRevision,
+      rutSamples: world.rutSamples, rutMs: world.rutMs, springs: sim.vegetation.count,
+      memory: (performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory?.usedJSHeapSize ?? null,
+      pitch: sim.pose.pitch, roll: sim.pose.roll, blocked: sim.blocked, reverse: sim.reverse,
+      crushed: sim.collision.crushes, sceneryHits: sim.destruction.sceneryHits, recoil: sim.destruction.recoil,
       landHits: sim.destruction.landHits, waterHits: sim.destruction.waterHits, shoreHits: sim.destruction.shoreHits,
       fired: sim.destruction.fired, projectiles: sim.destruction.activeShots, impactParticles: sim.destruction.activeFragments,
       particleCapacity: sim.destruction.fragments.length / 12, lastImpact: [sim.destruction.lastX, sim.destruction.lastY, sim.destruction.lastZ],
@@ -334,8 +351,30 @@ function start() {
         surface: world.surface(x,y), normal: [...normal], pass: world.traversability(x,y),
         chunkRevision: world.chunks[(x >> 5) + (y >> 5) * (WORLD_W / 32)]?.revision };
     };
+    const advance = (seconds: number) => {
+      if (!paused) throw new Error('Advancing requires paused inspection mode');
+      const end = clamp(Math.round(seconds * 60),sim.tick,(demoMode === 'polish' ? POLISH_DURATION + 2 : 45) * 60);
+      while (sim.tick < end) step();
+      render(1);
+      renderHUD(0);
+      return state();
+    };
     Object.assign(window, { ironMeadow: {
-      state, clock: () => sim.tick, terrain: query,
+      state, advance, clock: () => sim.tick, terrain: query,
+      surfacePixel: (x: number,y: number) => renderer.surfaceSample(x,y),
+      depression: (x: number,y: number) => world.trackDepression(x,y),
+      grassAt(x: number,y: number) {
+        const sample = new Float32Array(3);
+        sim.vegetation.sample(x,y,sample);
+        return [...sample];
+      },
+      turretAt(angle: number, x: number, y: number, zoom: number, preferredPlane?: boolean) {
+        if (!paused) throw new Error('Turret capture requires paused inspection mode');
+        sim.pose.turret = sim.previous.turret = angle;
+        if (preferredPlane !== undefined) renderer.preferCannonPlane(preferredPlane);
+        Object.assign(camera,{ x,y,zoom,follow: false });
+        render(1);
+      },
       canStep(x: number, y: number, tx: number, ty: number) { return world.canStep(x,y,tx,ty); },
       impact(x: number, y: number) {
         if (!paused) throw new Error('Impact requires paused inspection mode');
@@ -358,11 +397,7 @@ function start() {
         if (!paused) throw new Error('Seek requires paused inspection mode');
         reset();
         sim.demo = demoMode || 'drive';
-        const end = clamp(Math.round(seconds * 60), 0, 2700);
-        for (let n = 0; n < end; n++) step();
-        render(1);
-        renderHUD(0);
-        return state();
+        return advance(seconds);
       },
     } });
   }

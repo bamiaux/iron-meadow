@@ -2,7 +2,7 @@
 
 Iron Meadow is a browser-native sprite-stacking field test for the IM-19 Kestrel, an ivory-and-navy heavy vehicle on a flowering frontier. Climb the cliffside ramps, ford the turquoise river, and use the fictional pulse cannon to cut permanent craters into the landscape.
 
-![The Kestrel below the starting plateau](evidence/p1/01-daylight.png)
+![Kestrel Basin, P1 baseline](evidence/p1/01-daylight.png)
 
 ## Run locally
 
@@ -17,6 +17,7 @@ Open [the local game](http://127.0.0.1:5173).
 
 | Demo | What it shows |
 | --- | --- |
+| [P2 showcase](http://127.0.0.1:5173/?demo=polish) | Wind, grass recovery, mud maneuvers, scenery contacts, cliff travel, zoomed cannon traverse, and day and night impacts. |
 | [Destruction](http://127.0.0.1:5173/?demo=destruction) | Grass, geometric craters, overlapping impacts, splash plumes, and sunset and night flashes. |
 | [Verticality](http://127.0.0.1:5173/?demo=verticality) | A ridge climb, terrain occlusion, a descent into the river valley, and a crater at elevation. |
 | [Original 30-second route](http://127.0.0.1:5173/?demo=1) | Independent treads, grass deformation, the ford, wet tracks, and headlights. |
@@ -34,7 +35,7 @@ The build produces a static site in `dist/`. The runtime uses bundled code and g
 
 | Input | Action |
 | --- | --- |
-| WASD, ZQSD, or arrow keys | Drive, brake, reverse, and steer. Steer at rest to pivot. |
+| WASD, ZQSD, or arrow keys | Move in screen directions. Diagonals are normalized. The hull turns and chooses forward or reverse travel automatically. |
 | Mouse | Aim the turret independently. |
 | Left-click | Fire toward the visible terrain under the cursor. The turret aligns before firing. |
 | Right-click | Drive toward the selected point. |
@@ -61,10 +62,26 @@ The renderer and gallery were technical reference material. The vehicle, terrain
 npx playwright install chromium
 npm test
 npm run build
-npm run evidence:p1
+npm run evidence:p2
+npm run compare:cannon
 ```
 
-Add `-- --frames-only` for screenshots and replay data, or `-- --video` to record the destruction route from the browser canvas. The capture script starts a local production preview. Set `IRON_CHROMIUM` to use an existing compatible Chromium executable. The P0 capture utility remains available through `npm run evidence`.
+Use `npm run evidence:p2 -- --frames-only` for screenshots and replay data, or `npm run evidence:p2 -- --video-only` to record the P2 showcase from the browser canvas. The capture script starts a local production preview. Set `IRON_CHROMIUM` to use an existing compatible Chromium executable. The P0 and P1 capture utilities remain available through `npm run evidence` and `npm run evidence:p1`.
+
+## P2 evidence
+
+The capture scripts write the P2 evidence to the ignored local directory `evidence/p2/`. Run them to regenerate these artifacts.
+
+| Scene | Browser evidence |
+| --- | --- |
+| Matching daylight composition | [P1](evidence/p1/01-daylight.png) · P2 (`01-daylight.png`) |
+| Living grass and tracks | Idle wind (`02-idle-wind.png`) · Parting grass (`03-grass-parting.png`) · Twin trails (`04-two-trails.png`) · Recovery (`05-recovery.png`) |
+| Footprint and grounding | Mud pivot (`06-mud-pivot.png`) · Rock contact (`07-rock-contact.png`) · Tree contact (`08-tree-contact.png`) · Cliff contact (`09-cliff-contact.png`) · Slope shadow (`10-slope-shadow.png`) |
+| Cannon stability | Matched P1 (`cannon-p1.png`) · Matched P2 (`cannon-p2.png`) · Sweep data (`cannon-comparison.json`) |
+| Impacts | Ignition (`12-ignition.png`) · Fire (`13-fire.png`) · Charcoal smoke (`14-charcoal-smoke.png`) · Dissipation (`15-dissipated.png`) · Night illumination (`16-night-fire.png`) |
+| Motion and timing | Browser gameplay video (`polish.webm`) · [Performance and limitations](PERFORMANCE.md) |
+
+## P1 evidence
 
 | View | Evidence |
 | --- | --- |

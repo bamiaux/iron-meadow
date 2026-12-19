@@ -19,3 +19,15 @@ Camera elevation is a view change and rebuilds the projection cache. Simulation 
 - For rotatable yaw, triangulate the same world chunks and use either CPU tile rasterization or an isolated WebGPU experiment. Keep authoritative edits and collision queries on the existing fields first. Compare steep-wall depth, pixel stability, and cache rebuild costs before moving any render pass.
 - Extend the river footprint with local, connected spill propagation. Add a conservative spill budget and keep dry depressions separate from the river when no connecting path exists.
 - Refine vehicle contact with per-bogie constraints and use higher-resolution local terrain shadows around cliff crests. Validate those changes on the ridge route and repeated craters before increasing world scale.
+
+## P2 separation and rendering inputs
+
+Crater height, capped track microrelief, ground material, permanent damage, and spring compression have independent storage. `groundElevation` samples the physical sum of macro height and microrelief. Crossing a rut never changes its material. The vegetation grid carries its own horizontal velocities and slower pressure recovery. Temporary pressure never writes to the damage field. Terrain updates batch rut projection separately from crater edits and keep the normal and visible-surface cache derived.
+
+The vehicle sweep uses a world-space rounded rectangle, a scenery bucket lookup, and six terrain support points. It checks translation and rotation in small increments, projects obstructed translation along the contact tangent, and derives tread travel from resolved movement. A collider stays the same at every camera elevation, zoom, and framebuffer size. Projectile segments share scenery cylinders with vehicle collision, and scenery destruction changes both collision and rendering state.
+
+The renderer exposes a diagnostic surface sample. For terrain it returns the albedo palette entry, material, world normal, and camera depth. For model pixels, ply2d provides depth, object category, and emission, while unlit color, normal, and material inputs remain in the voxel model and shade callback. A complete per-pixel G-buffer for voxel actors and foliage is future work. Ambient ramps run on material albedo before the framebuffer is presented. Terrain dither is keyed to the world sample. The cannon uses local subpixel coverage only, preserving the crisp surrounding scene.
+
+Contact darkness and chassis occlusion use the actual terrain receiver. Directional vehicle shadows use a low-resolution ply2d pass of the articulated volumes in light space. Each terrain or water receiver looks up its own projected light ray and compares depth, so the hull and turret can cast across a slope or disappear behind its crest.
+
+A future WebGPU experiment can consume the authoritative fields and source voxel materials, rasterize visible terrain into deferred attachments, and evaluate hierarchical column occupancy as a separate backend. The current browser renderer and collision system require no graph traversal, volumetric acceleration structure, or real-time global illumination dependency.

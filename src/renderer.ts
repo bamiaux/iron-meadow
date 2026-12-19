@@ -1,20 +1,24 @@
-import { createStage, drawVolumeInverse } from 'ply2d';
+import { createStage, drawVolumeInverse, makeLight } from 'ply2d';
 import type { DrawContext, DrawInstance, Mat3, Stage, Volume } from 'ply2d';
 import { Lighting } from './lighting';
 import { ImpactPainter, emissiveBounce } from './impact-art';
 import { SHOT_STRIDE } from './destruction';
 import type { Destruction } from './destruction';
+import { windX } from './vegetation';
+import type { SurfaceSample } from './surface-sample';
 import { clamp, mix, rgba, sine, SQUASH, TAU } from './math';
 import { sceneryModels, vehicleModels } from './models';
 import { DUST, EXHAUST, PARTICLE_STRIDE, Simulation, SPRAY, STEP } from './simulation';
 import type { Pose } from './simulation';
-import { ATLAS_H, ATLAS_TOP, BLADE_STRIDE, CELL, CELLS_H, CELLS_W, WATER, WATER_BASE, WATER_STONE, World, WORLD_H, WORLD_W } from './world';
+import { ATLAS_H, ATLAS_TOP, BLADE_STRIDE, CELL, CELLS_H, CELLS_W, WATER, WATER_BASE, WATER_STONE, World, WORLD_H, WORLD_W, groundPalette } from './world';
 
 export const RESOLUTIONS = [[384, 216], [640, 360], [960, 540]] as const;
 const PIXEL_SCALE = 1.11;
 const BAYER = new Int8Array([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
 const BODY_ID = 2 << 7;
 const FLOW_W = WORLD_W / 4;
+const CAST_SIZE = 224;
+const CAST_SCALE = .62;
 
 export interface Camera { x: number; y: number; zoom: number; follow: boolean }
 export interface Metrics { vehicle: number; vegetation: number; terrain: number; water: number; lighting: number; grass: number; effects: number; render: number }
@@ -22,6 +26,7 @@ const viewMatrix = (): Mat3 => [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 export class Renderer {
   readonly lighting = new Lighting();
+  private readonly bladeMotion = new Float32Array(3);
   readonly models = vehicleModels();
   scenery = sceneryModels();
   readonly impacts = new ImpactPainter(this);
@@ -30,9 +35,21 @@ export class Renderer {
   readonly drawContext: DrawContext = { originX: 0, originY: 0, squash: SQUASH, light: this.lighting.light, shadeFn: this.lighting.shade };
   readonly inst: DrawInstance = { M: viewMatrix(), bx: 0, by: 0, bz: 0, partId: 2 };
   readonly matrix = viewMatrix();
+  private readonly caster = createStage(CAST_SIZE, CAST_SIZE);
+  private readonly castInst: DrawInstance = { M: viewMatrix(), bx: 0, by: 0, bz: 0, partId: 1 };
+  private readonly castCtx: DrawContext = { originX: CAST_SIZE / 2, originY: CAST_SIZE / 2, squash: 1, lift: 0,
+    light: makeLight([0,0,1]), shadeFn: () => 0xffffffff };
+  private shadowPass = false;
+  private cannonStage = createStage(128, 128);
+  private readonly cannonInst: DrawInstance = { M: viewMatrix(), bx: 0, by: 0, bz: 0, partId: 2 };
+  private readonly cannonCtx: DrawContext = { originX: 0, originY: 0, light: this.lighting.light,
+    shadeFn: this.lighting.shade, planeHysteresis: .26 };
+  private readonly receiverBounds = new Float64Array(4);
   stage!: Stage;
   image!: ImageData;
   shadow!: Uint8Array;
+  contactShadow!: Uint8Array;
+  hullOcclusion!: Uint8Array;
   beam!: Uint8Array;
   lightIndex!: Uint8Array;
   flash!: Uint8Array;
@@ -58,6 +75,7 @@ export class Renderer {
 
   constructor(readonly canvas: HTMLCanvasElement, readonly world: World) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.castCtx.light.cosE = 0; this.castCtx.light.sinE = 1;
     this.setResolution(1);
   }
 
@@ -69,6 +87,8 @@ export class Renderer {
     this.image = new ImageData(new Uint8ClampedArray(this.stage.buf32.buffer as ArrayBuffer), this.width, this.height);
     const n = this.width * this.height;
     this.shadow = new Uint8Array(n);
+    this.contactShadow = new Uint8Array(n);
+    this.hullOcclusion = new Uint8Array(n);
     this.beam = new Uint8Array(n);
     this.lightIndex = new Uint8Array(n);
     this.flash = new Uint8Array(n);
@@ -80,6 +100,8 @@ export class Renderer {
     this.cloudX = new Float32Array(this.width);
     this.cloudY = new Float32Array(this.height);
   }
+
+  preferCannonPlane(enabled: boolean) { this.cannonCtx.planeHysteresis = enabled ? .26 : 0; }
 
   cycleResolution() { this.setResolution((this.resolution + 1) % RESOLUTIONS.length); }
 
@@ -98,6 +120,24 @@ export class Renderer {
     let count = 0;
     for (const id of this.stage.idBuf) if ((id & ~127) === BODY_ID) count++;
     return count;
+  }
+
+  surfaceSample(x: number, y: number): SurfaceSample | null {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return null;
+    const i = x + y * this.width, f = this.sourceY[y] * WORLD_W + this.lookupX[x];
+    const sample: SurfaceSample = { objectId: this.stage.idBuf[i] >>> 7,
+      depth: this.stage.zBuf[i] * this.invScale, emission: Boolean(this.stage.emiBuf[i]) };
+    if (sample.objectId === 0) {
+      const wx = this.lookupX[x], wy = this.world.atlasY[f];
+      const wet = this.world.atlasWave[f] >= 0;
+      const n = new Float32Array(3);
+      if (wet) n[2] = 1;
+      else this.world.surfaceNormal(wx,wy,n);
+      sample.albedo = groundPalette[this.world.atlasColor[f]];
+      sample.normal = [n[0],n[1],n[2]];
+      sample.material = wet ? WATER : this.world.groundMaterial(wx,wy);
+    }
+    return sample;
   }
 
   unproject(sx: number, sy: number, out: Float64Array) {
@@ -129,7 +169,7 @@ export class Renderer {
     this.lighting.update(sim.lighting);
     this.lighting.headlights = sim.headlights;
     this.lighting.normalScale = this.invScale;
-    this.prepareLight(p, sim.headlights, sim.effects, time);
+    this.prepareLight(p, sim.headlights, sim.effects, time, sim.destruction.recoil);
     this.transientLighting(sim.destruction, p);
     metrics.lighting = performance.now() - mark;
 
@@ -146,7 +186,7 @@ export class Renderer {
     metrics.vehicle = performance.now() - mark;
 
     mark = performance.now();
-    this.drawGrass(sim, p, time);
+    this.drawGrass(sim, time);
     metrics.vegetation = performance.now() - mark;
     mark = performance.now();
     if (sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
@@ -175,8 +215,9 @@ export class Renderer {
     }
   }
 
-  private prepareLight(p: Pose, headlights: boolean, effects: boolean, time: number) {
+  private prepareLight(p: Pose, headlights: boolean, effects: boolean, time: number, recoil: number) {
     this.shadow.fill(0); this.beam.fill(0);
+    this.contactShadow.fill(0); this.hullOcclusion.fill(0);
     const { width, height, scale, invScale, ox, oy, lighting } = this;
     for (let x = 0; x < width; x++) {
       const wx = (x + .5 - ox) * invScale;
@@ -194,10 +235,12 @@ export class Renderer {
     const shx = lighting.sx, shy = lighting.sy, shade = lighting.shadow;
     const margin = 180;
     for (const prop of this.world.props) {
-      const { x, y, z, kind, size } = prop;
-      if (kind === 1 && prop.damage > .89) continue;
+      const { x, y, z, kind } = prop;
+      const broken = prop.crushed > 0 || prop.damage >= .88;
+      if (broken && kind === 2) continue;
+      const size = prop.size * (broken ? .42 : 1);
       if (x < this.viewL - margin || x > this.viewR + margin || y < this.viewT - 245 || y > this.viewB + 245) continue;
-      const tall = kind === 0;
+      const tall = kind === 0 && !broken;
       const wx = tall ? 13 : kind === 1 ? 10 : 12;
       this.ellipse(this.projectX(x), this.projectY(y, z - .25), wx * size * scale, wx * size * scale * .58, 18 * shade);
       const h = (tall ? prop.variant === 2 ? 49 : 42 : kind === 1 ? 12 : 9) * size;
@@ -214,7 +257,7 @@ export class Renderer {
       }
     }
     const c = Math.cos(p.heading), s = Math.sin(p.heading);
-    this.projectVehicleShadow(p, c, s);
+    this.projectVehicleShadow(p, c, s, recoil);
     if (headlights) this.projectHeadlights(p, c, s);
   }
 
@@ -280,22 +323,49 @@ export class Renderer {
     }
   }
 
-  private projectVehicleShadow(p: Pose, c: number, s: number) {
-    const { shadow: shade, sx, sy } = this.lighting;
-    const extent = Math.max(3, p.z + 13 - this.world.visibleSurfaceElevation(p.x, p.y));
-    for (let i = -3; i <= 3; i++) {
-      const wx = p.x + c * i * 5, wy = p.y + s * i * 5;
-      const h = this.world.visibleSurfaceElevation(wx, wy);
-      this.ellipse(this.projectX(wx), this.projectY(wy, h), 15 * this.scale, 8.5 * this.scale, 23 * shade);
-      this.ellipse(this.projectX(wx + sx * extent), this.projectY(wy + sy * extent, h),
-        14 * this.scale, 7.5 * this.scale, 16 * shade);
-    }
-    const gunX = Math.cos(p.turret), gunY = Math.sin(p.turret);
-    for (let i = 1; i < 6; i++) {
-      const wx = p.x + gunX * i * 6 + sx * (p.z > 0 ? 20 : 16);
-      const wy = p.y + gunY * i * 6 + sy * (p.z > 0 ? 20 : 16);
-      this.ellipse(this.projectX(wx), this.projectY(wy, this.world.visibleSurfaceElevation(wx, wy)),
-        5.2 * this.scale, 2.6 * this.scale, 14 * shade);
+  private projectVehicleShadow(p: Pose, c: number, s: number, recoil: number) {
+    const { lighting, width, height, world, lookupX, sourceY, scale, receiverBounds: bounds } = this;
+    const centerX = this.projectX(p.x), centerY = this.projectY(p.y,p.z);
+    const reach = 234 * scale;
+    if (centerX < -reach || centerX > width + reach || centerY < -reach || centerY > height + reach) return;
+    this.caster.clear(0);
+    this.shadowPass = true;
+    bounds[0] = bounds[2] = Infinity; bounds[1] = bounds[3] = -Infinity;
+    this.drawParts(p,false,recoil,0);
+    this.shadowPass = false;
+    const { sx, sy, shadow: strength } = lighting;
+    const dx = sx * 30, dy = sy * 30;
+    const left = Math.max(0, Math.floor(this.projectX(p.x + Math.min(dx,0) - 48 - Math.abs(sx) * 18)));
+    const right = Math.min(width - 1, Math.ceil(this.projectX(p.x + Math.max(dx,0) + 48 + Math.abs(sx) * 18)));
+    const top = Math.max(0, Math.floor(this.projectY(p.y + Math.min(dy,0) - 49 - Math.abs(sy) * 18,p.z + 24)));
+    const bottom = Math.min(height - 1, Math.ceil(this.projectY(p.y + Math.max(dy,0) + 49 + Math.abs(sy) * 18,p.z - 29)));
+    const { atlasY, atlasHeight, atlasWave } = world, { zBuf } = this.caster;
+    for (let py = top; py <= bottom; py++) {
+      const row = py * width, a = sourceY[py] * WORLD_W;
+      for (let px = left; px <= right; px++) {
+        const wx = lookupX[px] + .5 - p.x, i = a + lookupX[px];
+        const wy = atlasY[i] - p.y, wz = atlasHeight[i] / 256 - p.z;
+        const j = row + px;
+        if (Math.abs(wx) <= 35 && Math.abs(wy) <= 35) {
+          const u = wx * c + wy * s, v = -wx * s + wy * c;
+          const clearance = Math.abs(wz - p.pitch * u + p.roll * v);
+          const under = clamp(1 - (u * u / 882 + v * v / 463));
+          const tread = clamp(1 - Math.abs(Math.abs(v) - 17) / 5.3) *
+            clamp((28 - Math.abs(u)) / 5) * clamp(1 - clearance / 9.5);
+          const wet = atlasWave[i] >= 0;
+          this.hullOcclusion[j] = under * (wet ? 13 : 26) * clamp(1 - clearance / 30);
+          this.contactShadow[j] = tread * (wet ? 22 : 52);
+        }
+        const u = (wx + sx * wz) * CAST_SCALE + CAST_SIZE * .5;
+        const v = (wy + sy * wz) * CAST_SCALE + CAST_SIZE * .5;
+        if (u < Math.max(1,bounds[0]) || u >= Math.min(CAST_SIZE - 2,bounds[1]) ||
+          v < Math.max(1,bounds[2]) || v >= Math.min(CAST_SIZE - 2,bounds[3])) continue;
+        const xi = u | 0, yi = v | 0, q = yi * CAST_SIZE + xi, test = wz * CAST_SCALE + .27;
+        const fracX = u - xi, fracY = v - yi;
+        const upper = mix(Number(zBuf[q] > test), Number(zBuf[q + 1] > test), fracX);
+        const lower = mix(Number(zBuf[q + CAST_SIZE] > test), Number(zBuf[q + CAST_SIZE + 1] > test), fracX);
+        this.shadow[j] = Math.max(this.shadow[j], mix(upper,lower,fracY) * 46 * strength);
+      }
     }
   }
 
@@ -326,7 +396,7 @@ export class Renderer {
 
   private terrain(sim: Simulation) {
     const { width: w, height, stage: { buf32, zBuf }, world, scale, invScale, oy, lookupX, sourceY, shadow, beam, lighting } = this;
-    const { atlasY, atlasNormal, atlasDepth, atlasColor, atlasWave, projection: view } = world;
+    const { atlasY, atlasNormal, atlasDepth, atlasColor, atlasWave, atlasOcclusion, projection: view } = world;
     const tracks = sim.tracks, trackTick = sim.tick, effect = sim.effects;
     const ldx = lighting.light.lx / 65, ldy = lighting.light.ly / 65;
     const minTrackY = tracks.minY * view.squash - 102 * view.lift, maxTrackY = tracks.maxY * view.squash + 36 * view.lift;
@@ -341,7 +411,8 @@ export class Renderer {
         const nx = atlasNormal[a * 2], ny = atlasNormal[a * 2 + 1];
         const grade = Math.max(Math.abs(nx), Math.abs(ny));
         const facet = grade > 12 ? (nx * ldx + ny * ldy - (grade > 48 ? .34 : .10)) * 8 / (1 + grade * .009) : 0;
-        let light = groundLight + facet - shadow[j] * .43 - this.groundShade[j] * .077 + cloud + this.cloudX[x];
+        let light = groundLight + facet - shadow[j] * .39 - this.groundShade[j] * .077 - atlasOcclusion[a] * .065 -
+          this.contactShadow[j] * .20 - this.hullOcclusion[j] * .20 + cloud + this.cloudX[x];
         zBuf[j] = atlasDepth[a] * scale;
         if (atlasWave[a] >= 0) {
           this.wetPixels[wetCount] = j; this.wetAtlas[wetCount++] = a;
@@ -356,7 +427,7 @@ export class Renderer {
           if (time && trackTick - time < 4500) {
             const age = trackTick - time;
             const f = tracks.intensity[t] / 255 * Math.min(1, (4500 - age) / 940);
-            light -= (color < 24 ? 11 : color < 40 ? 9 : 12) * f;
+            light -= (color < 24 ? 12 : color < 40 ? 9 : 12) * f;
             if (color < 24 && f > .64) color = 40 + (color >> 2);
             if (tracks.wet[t] > trackTick) {
               const wet = (tracks.wet[t] - trackTick) / 600;
@@ -466,11 +537,14 @@ export class Renderer {
     const { stage: { buf32, zBuf, idBuf }, width, height, scale, viewL, viewR, viewT, viewB, lighting, beam } = this;
     const lx = lighting.light.lx / 127, ly = lighting.light.ly / 127, lz = lighting.light.lz / 127;
     for (const prop of this.world.props) {
-      const { x, y, z, kind, variant, size } = prop;
-      if ((kind === 1 && prop.damage > .89) || x < viewL - 59 || x > viewR + 59 || y < viewT - 125 || y > viewB + 269) continue;
+      const { x, y, z, kind, variant } = prop;
+      const broken = prop.crushed > 0 || prop.damage >= .88;
+      if (broken && kind === 2) continue;
+      const size = prop.size * (broken && kind !== 0 ? .43 : 1);
+      if (x < viewL - 59 || x > viewR + 59 || y < viewT - 125 || y > viewB + 269) continue;
       const impulse = destruction.impulseIndex(x,y);
       const sway = impulse >= 0 && kind < 2 && destruction.impulseStamp[impulse] === destruction.epoch ? destruction.impulseX[impulse] * scale * 1.1 : 0;
-      const sprite = this.scenery[kind * 3 + variant], s = Math.max(.39, scale * size), inv = 1 / s;
+      const sprite = this.scenery[(broken && kind === 0 ? 6 : kind) * 3 + variant], s = Math.max(.39, scale * size), inv = 1 / s;
       const ox = Math.round(this.projectX(x) - sprite.ox * s), oy = Math.round(this.projectY(y, z) - sprite.oy * s);
       const x0 = Math.max(0, ox), x1 = Math.min(width, Math.ceil(ox + sprite.width * s));
       const y0 = Math.max(0, oy), y1 = Math.min(height, Math.ceil(oy + sprite.height * s));
@@ -525,16 +599,81 @@ export class Renderer {
     inst.bx += q[0] * offsetX + q[1] * offsetY + q[2] * offsetZ;
     inst.by += q[3] * offsetX + q[4] * offsetY + q[5] * offsetZ;
     inst.bz += q[6] * offsetX + q[7] * offsetY + q[8] * offsetZ;
-    drawVolumeInverse(this.stage, model, inst, this.drawContext);
+    if (this.shadowPass) this.drawCaster(model,p,inst);
+    else if (model === this.models.gun) this.drawCannon(model,inst);
+    else drawVolumeInverse(this.stage, model, inst, this.drawContext);
   }
 
-  private drawVehicle(p: Pose, lamps: boolean, recoil: number, cooldown: number) {
-    const centerX = this.projectX(p.x), centerY = this.projectY(p.y, p.z);
-    const pad = 70 * this.scale;
-    if (centerX < -pad || centerX > this.width + pad || centerY < -pad || centerY > this.height + pad) return;
+  private drawCaster(model: Volume, p: Pose, part: DrawInstance) {
+    const { sx, sy } = this.lighting, { castInst: cast, castCtx: ctx } = this;
+    const f = CAST_SCALE / this.scale;
+    const z = part.bz - p.z * this.scale, m = part.M, q = cast.M;
+    cast.bx = (part.bx - p.x * this.scale + z * sx) * f;
+    cast.by = (part.by - p.y * this.scale + z * sy) * f;
+    cast.bz = z * f;
+    for (let i = 0; i < 3; i++) {
+      q[i] = (m[i] + m[i + 6] * sx) * f;
+      q[i + 3] = (m[i + 3] + m[i + 6] * sy) * f;
+      q[i + 6] = m[i + 6] * f;
+    }
+    const bounds = this.receiverBounds;
+    for (let i = 0; i < 8; i++) {
+      const x = (i & 1) ? model.w : 0, y = (i & 2) ? model.l : 0, z = (i & 4) ? model.h : 0;
+      const u = cast.bx + q[0] * x + q[1] * y + q[2] * z + ctx.originX;
+      const v = cast.by + q[3] * x + q[4] * y + q[5] * z + ctx.originY;
+      bounds[0] = Math.min(bounds[0],u - 3); bounds[1] = Math.max(bounds[1],u + 3);
+      bounds[2] = Math.min(bounds[2],v - 3); bounds[3] = Math.max(bounds[3],v + 3);
+    }
+    drawVolumeInverse(this.caster,model,cast,ctx);
+  }
+
+  private drawCannon(model: Volume, part: DrawInstance) {
+    const { cannonInst: inst, cannonCtx: ctx, drawContext: view, stage, lighting } = this;
+    const m = part.M, squash = view.squash ?? SQUASH, lift = view.lift ?? 1;
+    const x0 = part.bx + view.originX, y0 = part.by * squash - part.bz * lift + view.originY;
+    const x1 = x0 + model.l * m[1], y1 = y0 + model.l * (m[4] * squash - m[7] * lift);
+    const margin = 14 * this.scale + 3;
+    const left = Math.max(0, Math.floor(Math.min(x0,x1) - margin)), right = Math.min(stage.aw, Math.ceil(Math.max(x0,x1) + margin));
+    const top = Math.max(0, Math.floor(Math.min(y0,y1) - margin)), bottom = Math.min(stage.ah, Math.ceil(Math.max(y0,y1) + margin));
+    if (left >= right || top >= bottom) return;
+    const w = right - left, h = bottom - top;
+    if (this.cannonStage.aw < w * 2 + 4 || this.cannonStage.ah < h * 2 + 4) {
+      this.cannonStage = createStage(Math.ceil((w * 2 + 4) / 32) * 32, Math.ceil((h * 2 + 4) / 32) * 32);
+    }
+    const src = this.cannonStage;
+    src.clear(0);
+    ctx.originX = (view.originX - left) * 2 + 2;
+    ctx.originY = (view.originY - top) * 2 + 2;
+    ctx.squash = squash; ctx.lift = lift;
+    for (let i = 0; i < 9; i++) inst.M[i] = m[i] * 2;
+    inst.bx = part.bx * 2; inst.by = part.by * 2; inst.bz = part.bz * 2;
+    lighting.normalScale *= .5;
+    drawVolumeInverse(src,model,inst,ctx);
+    lighting.normalScale *= 2;
+    const loX = Math.max(0,(src.dirtyX0 - 2) >> 1), hiX = Math.min(w - 1,(src.dirtyX1 - 2) >> 1);
+    const loY = Math.max(0,(src.dirtyY0 - 2) >> 1), hiY = Math.min(h - 1,(src.dirtyY1 - 2) >> 1);
+    for (let y = loY; y <= hiY; y++) for (let x = loX; x <= hiX; x++) {
+      const i = (top + y) * stage.aw + left + x, j = (y * 2 + 2) * src.aw + x * 2 + 2;
+      const old = stage.buf32[i], z = stage.zBuf[i];
+      let r = 0, g = 0, b = 0, cov = 0, max = z, emi = 0;
+      for (let k = 0; k < 4; k++) {
+        const at = j + (k & 1) + (k >> 1) * src.aw, depth = src.zBuf[at] * .5;
+        if (src.idBuf[at] && depth > z) {
+          const color = src.buf32[at];
+          r += color & 255; g += (color >>> 8) & 255; b += (color >>> 16) & 255;
+          max = Math.max(max,depth); emi |= src.emiBuf[at]; cov++;
+        }
+      }
+      if (!cov) continue;
+      const rest = 4 - cov;
+      stage.buf32[i] = rgba((r + (old & 255) * rest) * .25, (g + ((old >>> 8) & 255) * rest) * .25,
+        (b + ((old >>> 16) & 255) * rest) * .25);
+      if (cov >= 2) { stage.zBuf[i] = max; stage.idBuf[i] = BODY_ID; stage.emiBuf[i] = emi; }
+    }
+  }
+
+  private drawParts(p: Pose, lamps: boolean, recoil: number, cooldown: number) {
     const { matrix, models, lighting } = this;
-    lighting.vehicleShade = -(.016 * (this.cloudX[clamp(centerX | 0, 0, this.width - 1)] +
-      this.cloudY[clamp(centerY | 0, 0, this.height - 1)]));
     this.orient(matrix, p.heading - TAU / 4, p.pitch, p.roll);
     lighting.charge = 1 - cooldown / .64;
     this.part(models.hull, p, 0, 0, 0, -21, -27, 0);
@@ -545,6 +684,21 @@ export class Renderer {
     this.orient(matrix, p.turret - TAU / 4, p.pitch * .72, p.roll * .65);
     this.part(models.turret, p, 0, -3, 12.1, -15, -15, 0);
     this.part(models.gun, p, 0, 4 - recoil, 20, -4, -4, -4);
+
+  }
+
+  private drawVehicle(p: Pose, lamps: boolean, recoil: number, cooldown: number) {
+    const centerX = this.projectX(p.x), centerY = this.projectY(p.y, p.z);
+    const pad = 70 * this.scale;
+    if (centerX < -pad || centerX > this.width + pad || centerY < -pad || centerY > this.height + pad) return;
+    const { lighting } = this;
+    const surface = this.world.surface(p.x,p.y);
+    lighting.groundBounce = surface === 0 ? 1 : surface === WATER ? .27 : 0;
+    lighting.warmBounce = surface === 4 ? .8 : surface === 1 ? .35 : 0;
+    lighting.energyBounce = (.28 + (1 - cooldown / .64) * .29) * (1 + lighting.night);
+    lighting.vehicleShade = -(.016 * (this.cloudX[clamp(centerX | 0, 0, this.width - 1)] +
+      this.cloudY[clamp(centerY | 0, 0, this.height - 1)]));
+    this.drawParts(p,lamps,recoil,cooldown);
 
     const w = this.width, { buf32, idBuf, zBuf } = this.stage;
     const x0 = Math.max(1, (centerX - pad) | 0), x1 = Math.min(w - 1, (centerX + pad) | 0);
@@ -561,20 +715,20 @@ export class Renderer {
     }
   }
 
-  private drawGrass(sim: Simulation, p: Pose, time: number) {
-    const { width, height, stage: { buf32, zBuf }, scale, ox, oy, world, lighting, lightIndex } = this;
-    const view = world.projection, fx = sim.destruction, impulses = fx.epoch > 0;
+  private drawGrass(sim: Simulation, time: number) {
+    const { width, height, stage: { buf32, zBuf, idBuf, emiBuf }, scale, ox, oy, world, lighting, lightIndex } = this;
+    const view = world.projection, field = sim.vegetation, motion = this.bladeMotion;
     const cx0 = clamp((this.viewL - 22) / CELL | 0, 0, CELLS_W - 1), cx1 = clamp((this.viewR + 22) / CELL | 0, 0, CELLS_W - 1);
     const cy0 = clamp((this.viewT - 72) / CELL | 0, 0, CELLS_H - 1), cy1 = clamp((this.viewB + 173) / CELL | 0, 0, CELLS_H - 1);
     const tick = sim.tick, effect = sim.effects, lit = sim.headlights, zoom = scale >= 1.25;
     const timeA = (time * 276) | 0, timeB = (time * 139) | 0;
-    const vx = Math.cos(p.heading), vy = Math.sin(p.heading);
-    const strength = clamp(Math.abs(sim.velocity) / 16);
     const trail = sim.tracks.time, intensity = sim.tracks.intensity, colors = lighting.leaves;
-    const compression = sim.compression;
     let count = 0;
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       const blades = world.chunks[cy * CELLS_W + cx].blades;
+      const left = cx * CELL, top = cy * CELL;
+      const w00 = windX(left,top,time), w10 = windX(left + CELL,top,time);
+      const w01 = windX(left,top + CELL,time), w11 = windX(left + CELL,top + CELL,time);
       for (let i = 0; i < blades.length; i += BLADE_STRIDE) {
         const x = blades[i], y = blades[i + 1], z = blades[i + 2], h = blades[i + 3], flower = blades[i + 5], seed = blades[i + 6];
         const damage = blades[i + 7];
@@ -585,45 +739,21 @@ export class Renderer {
         let bendY = (seed / 2048 - .47) * h * .25;
         let squash = 1 - damage * .82;
         if (effect) {
-          const gust = sine[((x * 4.1 + y * 2.15) - timeA) & 2047];
-          const sway = .16 + gust * .21 + sine[(y * 16 + x * 12 + seed * .34 - timeB) & 2047] * .19;
-          bendX += sway * h;
-          bendY += (sway * .38 + sine[(timeA + seed) & 2047] * .10) * h;
-          const dx = x - p.x, dy = y - p.y;
-          if (dx * dx + dy * dy < 2270) {
-            const across = -vy * dx + vx * dy, along = vx * dx + vy * dy;
-            const near = 1 - (across * across / 1080 + along * along / 1860);
-            if (near > 0) {
-              const k = near * near, sign = across < 0 ? -1 : 1;
-              const tread = 1 - clamp(Math.abs(Math.abs(across) - 14.5) / 8.5);
-              bendX += (-vy * sign * 7.1 - vx * strength * 2.1) * k;
-              bendY += (vx * sign * 7.1 - vy * strength * 2.1) * k;
-              squash *= 1 - k * (.42 + tread * .42);
-            }
-          }
-          if (impulses) {
-            const cell = (x >> 3) + (y >> 3) * (WORLD_W / 8);
-            if (fx.impulseStamp[cell] === fx.epoch) {
-              const ix = fx.impulseX[cell], iy = fx.impulseY[cell];
-              bendX += ix; bendY += iy;
-              squash *= 1 - Math.min(.60, (Math.abs(ix) + Math.abs(iy)) * .041);
-            }
-          }
-          const pressed = compression[(x >> 2) + (y >> 2) * FLOW_W];
-          if (pressed) {
-            const decay = Math.max(0, 1 - (tick - (pressed >>> 8)) / 162);
-            const pressure = decay * decay * (pressed & 255) * .0024;
-            squash *= 1 - pressure;
-            bendX += h * pressure * .62;
-            bendY += h * pressure * .43;
-          }
+          const u = (x - left) / CELL, v = (y - top) / CELL;
+          const wind = mix(mix(w00,w10,u),mix(w01,w11,u),v);
+          const flutter = sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
+          const stem = .8 + (seed % 419) * .0011;
+          field.sample(x,y,motion);
+          bendX += (wind * stem + flutter) * h + motion[0] * stem;
+          bendY += (wind * .31 + sine[(timeB + seed * .67 + y * 11) & 2047] * .095) * h + motion[1] * stem;
+          squash *= 1 - motion[2] * .89;
           if (sim.tracks.active) {
             const a = (x | 0) + (y | 0) * WORLD_W;
             const last = trail[a];
             if (last > 0) {
               const age = tick - last;
-              const press = clamp((4500 - age) / 4200) * (.58 + intensity[a] * .00145);
-              squash *= 1 - press * .86;
+              const press = Math.exp(-age * .00184) * (.69 + intensity[a] * .00120);
+              squash *= 1 - press * .98;
               bendX += press * h * .48;
               bendY += press * h * .26;
             }
@@ -633,13 +763,14 @@ export class Renderer {
         const tipX = baseX + bendX * scale, tipY = baseY + (bendY * view.squash - heightZ * view.lift) * scale;
         const tipD = ((y + bendY) * view.depthY + (z + heightZ) * view.depthZ) * scale;
         const rootD = (y * view.depthY + z * view.depthZ) * scale;
-        const line = Math.min(15, Math.max(1, Math.ceil(Math.max(Math.abs(tipX - baseX), Math.abs(tipY - baseY)))));
+        const line = Math.min(19, Math.max(1, Math.ceil(Math.max(Math.abs(tipX - baseX), Math.abs(tipY - baseY)))));
         const sample = clamp(baseX | 0, 0, width - 1) + clamp(baseY | 0, 0, height - 1) * width;
         const baseLight = lightIndex[sample];
         const src = blades[i + 4] | 0;
         let rootColor = colors[Math.max(0, src - 2) * 64 + clamp(baseLight - 5, 0, 63)];
         let middleColor = colors[src * 64 + clamp(baseLight - 2, 0, 63)];
-        const tipLight = clamp(baseLight + (lit && this.beam[sample] > 5 ? 7 : 3), 0, 63);
+        const tiltLight = Math.round(clamp((bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h), -.8, .8) * 6);
+        const tipLight = clamp(baseLight + tiltLight + (lit && this.beam[sample] > 5 ? 7 : 4), 0, 63);
         let tipColor = colors[clamp(src + (seed > 1560 ? 2 : 1), 0, 9) * 64 + tipLight];
         const bounceLight = this.flash[sample];
         if (bounceLight) {
@@ -657,9 +788,10 @@ export class Renderer {
           const pixel = sy * width + sx;
           if (d > zBuf[pixel]) {
             zBuf[pixel] = d;
+            idBuf[pixel] = 5 << 7; emiBuf[pixel] = 0;
             buf32[pixel] = j === line ? tipColor : j * 2 < line ? rootColor : middleColor;
             if (zoom && j * 2 < line && seed > 1260 && sx + 1 < width && d > zBuf[pixel + 1]) {
-              zBuf[pixel + 1] = d; buf32[pixel + 1] = rootColor;
+              zBuf[pixel + 1] = d; idBuf[pixel + 1] = 5 << 7; emiBuf[pixel + 1] = 0; buf32[pixel + 1] = rootColor;
             }
           }
         }

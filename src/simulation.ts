@@ -1,4 +1,7 @@
+import { SceneryCollision, VehicleCollision } from './collision';
 import { Destruction } from './destruction';
+import { Vegetation } from './vegetation';
+import { POLISH_SCENES, polishScene } from './showcase';
 import { angle, approach, clamp, mix, random, smooth, TAU } from './math';
 import { DIRT, GRASS, MUD, START_ANGLE, START_X, START_Y, WATER, World, WORLD_H, WORLD_W } from './world';
 
@@ -93,7 +96,7 @@ export class Tracks {
     const acrossX = -Math.sin(heading), acrossY = Math.cos(heading);
     const fx = acrossY, fy = -acrossX;
     let stamped = false;
-    for (let a = -4; a <= 4; a++) for (let b = -1; b <= 1; b++) {
+    for (let a = -5; a <= 5; a++) for (let b = -1; b <= 1; b++) {
       const ox = Math.round(x + acrossX * a + fx * b);
       const oy = Math.round(y + acrossY * a + fy * b);
       if (ox < 1 || ox >= WORLD_W - 1 || oy < 1 || oy >= WORLD_H - 1) continue;
@@ -101,7 +104,7 @@ export class Tracks {
       if (surface === WATER) continue;
       const i = ox + oy * WORLD_W;
       const chevron = (b === 0 || (b === 1 && Math.abs(a) < 3) || (b === -1 && Math.abs(a) > 2));
-      const intensity = Math.abs(a) === 4 ? 65 : chevron ? 231 : 127;
+      const intensity = Math.abs(a) === 5 ? 90 : chevron ? 238 : 151;
       const old = tick - this.time[i] < 15 ? this.intensity[i] : 0;
       this.time[i] = tick;
       this.intensity[i] = Math.max(old, intensity);
@@ -109,10 +112,10 @@ export class Tracks {
       stamped = true;
     }
     if (!stamped) return;
-    this.minX = Math.min(this.minX, x - 5);
-    this.maxX = Math.max(this.maxX, x + 5);
-    this.minY = Math.min(this.minY, y - 5);
-    this.maxY = Math.max(this.maxY, y + 5);
+    this.minX = Math.min(this.minX, x - 6);
+    this.maxX = Math.max(this.maxX, x + 6);
+    this.minY = Math.min(this.minY, y - 6);
+    this.maxY = Math.max(this.maxY, y + 6);
     if (this.stamped[this.cursor] === 0 || tick - this.stamped[this.cursor] >= TRACK_LIFE) this.active++;
     this.stamped[this.cursor] = tick;
     this.cursor = (this.cursor + 1) % TRACK_CAPACITY;
@@ -215,10 +218,15 @@ export class Simulation {
   readonly trackRemainder = new Float32Array(2);
   readonly wetness = new Float32Array(2);
   readonly trackDistances = new Float64Array(2);
-  readonly compression = new Uint32Array(WAVE_W * WAVE_H);
+  readonly vegetation = new Vegetation();
   tick = 0;
   throttle = 0;
   steer = 0;
+  inputX = 0;
+  inputY = 0;
+  reverse = false;
+  readonly collision: VehicleCollision;
+  private readonly support = { height: 0, pitch: 0, roll: 0 };
   aimX = 0;
   aimY = 0;
   aim = false;
@@ -233,9 +241,10 @@ export class Simulation {
   lighting = 0;
   headlights = false;
   effects = true;
-  demo: 'drive' | 'destruction' | 'verticality' | false = false;
+  demo: 'drive' | 'destruction' | 'verticality' | 'polish' | false = false;
   readonly destruction: Destruction;
   blocked = 0;
+  polishIndex = -1;
   private demoShot = 0;
   private waypoint = 0;
   maxSpray = 0;
@@ -245,7 +254,8 @@ export class Simulation {
   constructor(readonly world: World) {
     this.water = new WaterField(world);
     this.tracks = new Tracks(world);
-    this.destruction = new Destruction(world, this.water);
+    this.collision = new VehicleCollision(new SceneryCollision(world));
+    this.destruction = new Destruction(world, this.water, this.collision.scenery);
     this.reset();
   }
 
@@ -253,6 +263,10 @@ export class Simulation {
     this.world.reset();
     this.destruction.reset();
     this.blocked = this.demoShot = this.waypoint = 0;
+    this.polishIndex = -1;
+    this.collision.blocks = this.collision.crushes = 0;
+    this.inputX = this.inputY = this.throttle = this.steer = 0;
+    this.reverse = false;
     Object.assign(this.pose, startingPose);
     this.pose.z = this.world.groundElevation(START_X, START_Y);
     Object.assign(this.previous, this.pose);
@@ -268,7 +282,7 @@ export class Simulation {
     this.trackRemainder.fill(0);
     this.wetness.fill(0);
     this.trackDistances.fill(0);
-    this.compression.fill(0);
+    this.vegetation.reset();
   }
 
   private demonstrate() {
@@ -343,6 +357,61 @@ export class Simulation {
     }
   }
 
+  private stagePolish() {
+    const time = this.tick * STEP, index = polishScene(time), scene = POLISH_SCENES[index], age = time - scene.start;
+    const p = this.pose;
+    if (index !== this.polishIndex) {
+      this.polishIndex = index; this.demoShot = 0;
+      let x: number = scene.x;
+      if (x === 0) {
+        let best = -Infinity;
+        for (let wx = 955; wx < 1125; wx++) {
+          if (this.world.surface(wx,scene.y) !== MUD) continue;
+          let clearance = 0;
+          for (let dy = -18; dy <= 4; dy += 2) for (let dx = -8; dx <= 8; dx += 4) {
+            if (this.world.surface(wx + dx,scene.y + dy) === MUD) clearance++;
+          }
+          if (clearance > best) { best = clearance; x = wx; }
+        }
+        if (!x) x = 1013;
+      }
+      p.x = x; p.y = scene.y; p.z = this.world.visibleSurfaceElevation(x,p.y);
+      p.heading = scene.heading; p.turret = index >= 7 ? .57 : scene.heading - .75;
+      p.pitch = p.roll = this.velocity = this.turretRate = this.yawRate = 0;
+      this.reverse = this.target = false;
+      this.destruction.pending = false;
+      Object.assign(this.previous,p);
+    }
+
+    this.lighting = index === 8 ? 2 : index === 5 ? .68 : 0;
+    this.headlights = index === 8;
+    this.throttle = this.steer = 0;
+    if (index === 1 && age > 1.4 && age < 6.8) this.throttle = .57;
+    else if (index === 2) {
+      this.throttle = age < 1.8 ? -.49 : age < 4.8 ? 0 : .30;
+      this.steer = age >= 1.8 && age < 4.8 ? .89 : 0;
+    } else if (index === 3 || index === 4) {
+      this.throttle = age < 3.1 ? .99 : -.35;
+      if (index === 3 && age > 2.3) this.steer = .36;
+    } else if (index === 5) {
+      this.throttle = .73; this.steer = age > 1.55 && age < 3.25 ? 1 : 0;
+      if (age >= 3.25 && this.demoShot === 0) {
+        this.demoShot++;
+        p.x = 843; p.y = 742; p.z = this.world.groundElevation(p.x,p.y);
+        p.heading = Math.PI; p.turret = 2.4; p.pitch = p.roll = this.velocity = this.yawRate = 0;
+        Object.assign(this.previous,p);
+      }
+    }
+    this.aim = true;
+    const aimAngle = index === 6 ? -1.08 + age * .43 : index === 1 ? -.22 :
+      index >= 7 ? Math.atan2((index === 7 ? 865 : 878) - p.y, (index === 7 ? 929 : 965) - p.x) : p.heading + .35;
+    this.aimX = p.x + Math.cos(aimAngle) * 112; this.aimY = p.y + Math.sin(aimAngle) * 112;
+    if ((index === 7 || index === 8) && age > .73 && this.demoShot === 0) {
+      this.destruction.request(index === 7 ? 929 : 965, index === 7 ? 865 : 878);
+      this.demoShot++;
+    }
+  }
+
   private navigate(x: number, y: number) {
     this.target = true;
     this.targetX = x; this.targetY = y;
@@ -353,6 +422,7 @@ export class Simulation {
     Object.assign(old, p);
     this.tick++;
     if (this.demo === 'drive') this.demonstrate();
+    else if (this.demo === 'polish') this.stagePolish();
     else if (this.demo) this.stageDestruction();
     this.destruction.begin(STEP);
 
@@ -362,7 +432,7 @@ export class Simulation {
     const water = this.surface === WATER;
     const grip = water ? .63 : this.surface === MUD ? .74 : this.surface === GRASS ? .96 : 1;
     let throttle = this.throttle, steer = this.steer;
-    if (this.target) {
+    if (this.demo && this.target) {
       const dx = this.targetX - p.x, dy = this.targetY - p.y;
       const diff = angle(Math.atan2(dy, dx) - p.heading), distance = Math.hypot(dx, dy);
       if (distance < 4.5) { this.target = false; throttle = 0; steer = 0; }
@@ -370,6 +440,24 @@ export class Simulation {
         throttle = clamp(distance / 31, .18, 1) * clamp(1 - Math.abs(diff) * .82);
         steer = clamp(diff * 2.45, -1, 1);
       }
+    } else if (!this.demo) {
+      let x = this.inputX, y = this.inputY, demand = Math.hypot(x,y);
+      if (this.target) {
+        x = this.targetX - p.x; y = this.targetY - p.y;
+        const distance = Math.hypot(x,y);
+        if (distance <= 4.6) this.target = false;
+        demand = this.target ? clamp(distance / 26, .15, 1) : 0;
+      }
+      throttle = steer = 0;
+      if (demand > 0) {
+        const heading = Math.atan2(y,x);
+        const facing = Math.abs(angle(heading - p.heading));
+        if (this.reverse ? facing < 1.16 : facing > 2.02) this.reverse = !this.reverse;
+        const error = angle(heading - p.heading + (this.reverse ? Math.PI : 0));
+        steer = clamp(error * 3.08, -1, 1);
+        throttle = (this.reverse ? -1 : 1) * Math.min(1,demand) * clamp(1 - Math.abs(error) * 1.12);
+      }
+      this.throttle = throttle; this.steer = steer;
     }
 
     const travelHeading = throttle < 0 ? p.heading + Math.PI : p.heading;
@@ -378,32 +466,30 @@ export class Simulation {
     const uphill = 1 - clamp(grade * .91, 0, .54);
     const speed = throttle * (water ? Math.max(8, 21.5 - this.submerged * 1.30) : this.surface === MUD ? 23.5 : 32) *
       (throttle < 0 ? .66 : 1) * uphill;
-    const acceleration = Math.abs(speed) < Math.abs(this.velocity) ? 35 : 22;
+    const braking = Math.sign(speed) !== Math.sign(this.velocity) || Math.abs(speed) < Math.abs(this.velocity);
+    const acceleration = braking ? (this.demo ? 35 : 48) : 23;
     const oldVelocity = this.velocity;
     this.velocity = approach(this.velocity, speed, STEP * acceleration * grip);
-    this.yawRate = approach(this.yawRate, steer * (1.42 - Math.abs(this.velocity) * .014) * grip, STEP * 4.2 * grip);
-    const delta = this.yawRate * STEP, mid = p.heading + delta * .5;
-    const dx = Math.cos(mid) * this.velocity * STEP, dy = Math.sin(mid) * this.velocity * STEP;
-    if (this.world.canStep(p.x, p.y, p.x + dx, p.y + dy)) { p.x += dx; p.y += dy; }
-    else if (Math.abs(dx) > .015 && this.world.canStep(p.x, p.y, p.x + dx, p.y)) p.x += dx;
-    else if (Math.abs(dy) > .015 && this.world.canStep(p.x, p.y, p.x, p.y + dy)) p.y += dy;
-    else if (Math.abs(this.velocity) > .12) { this.velocity = 0; this.blocked++; }
-    p.heading += delta;
+    this.yawRate = approach(this.yawRate, steer * ((this.demo ? 1.42 : 1.77) - Math.abs(this.velocity) * .014) * grip, STEP * 4.2 * grip);
+    const wantedTurn = this.yawRate * STEP, wantHeading = p.heading + wantedTurn * .5;
+    const dx = Math.cos(wantHeading) * this.velocity * STEP, dy = Math.sin(wantHeading) * this.velocity * STEP;
+    const clear = this.collision.move(p,dx,dy,wantedTurn);
+    const delta = p.heading - old.heading, mid = old.heading + delta * .5;
     const moved = (p.x - old.x) * Math.cos(mid) + (p.y - old.y) * Math.sin(mid);
-    if (Math.abs(moved) < 1e-6 && (p.x <= 17 || p.x >= WORLD_W - 17 || p.y <= 17 || p.y >= WORLD_H - 17)) this.velocity = 0;
+    if (!clear) {
+      this.blocked++;
+      this.velocity = moved / STEP;
+      this.yawRate = delta / STEP;
+    }
 
     const c = Math.cos(p.heading), s = Math.sin(p.heading);
-    const fore = this.world.groundElevation(p.x + c * 15, p.y + s * 15);
-    const aft = this.world.groundElevation(p.x - c * 15, p.y - s * 15);
-    const lt = this.world.groundElevation(p.x + s * 12, p.y - c * 12);
-    const rt = this.world.groundElevation(p.x - s * 12, p.y + c * 12);
-    const ridingHeight = this.world.groundElevation(p.x, p.y) * .68 + (fore + aft + lt + rt) * .08;
+    this.collision.sample(p,this.support);
     const surfaceZ = this.world.waterSurfaceElevation(p.x, p.y);
-    const settle = surfaceZ === null ? ridingHeight : Math.max(ridingHeight, surfaceZ - 4.8);
+    const settle = surfaceZ === null ? this.support.height : Math.max(this.support.height, surfaceZ - 4.8);
     const bounce = Math.sin((p.left + p.right) * .28) * .29 * clamp(Math.abs(this.velocity) / 20) * (water ? .3 : 1);
     p.z = mix(p.z, settle + bounce, .13);
-    p.pitch = mix(p.pitch, clamp((fore - aft) / 35 - (this.velocity - oldVelocity) * .078, -.33, .33) - this.destruction.kick, .15);
-    p.roll = mix(p.roll, clamp((lt - rt) / 25 + this.yawRate * this.velocity * .0014, -.32, .32), .14);
+    p.pitch = mix(p.pitch, clamp(this.support.pitch - clamp((this.velocity - oldVelocity) * .062, -.055, .055), -.33, .33) - this.destruction.kick, .15);
+    p.roll = mix(p.roll, clamp(this.support.roll + this.yawRate * this.velocity * .0014, -.32, .32), .14);
     const aimX = this.destruction.pending ? this.destruction.targetX : this.aimX;
     const aimY = this.destruction.pending ? this.destruction.targetY : this.aimY;
     if ((this.aim || this.destruction.pending) && (aimX - p.x) ** 2 + (aimY - p.y) ** 2 > 6) {
@@ -458,8 +544,9 @@ export class Simulation {
       }
     }
     this.destruction.update(STEP);
+    this.vegetation.update(p,this.velocity,this.destruction,STEP);
+    if (this.tick % 6 === 0) this.world.flushTracks();
     if (this.effects) {
-      if ((this.tick & 1) === 0) this.compressGrass(c, s);
       if ((this.tick & 15) === 0) {
         const y = clamp(p.y + Math.sin(this.tick * .113) * 146, 12, WORLD_H - 12) | 0;
         const row = (y >> 2) * 2;
@@ -472,27 +559,12 @@ export class Simulation {
     }
   }
 
-  private compressGrass(c: number, s: number) {
-    const { pose: { x, y }, tick } = this;
-    const minX = Math.max(0, (x - 28) >> 2), maxX = Math.min(WAVE_W - 1, (x + 28) >> 2);
-    const minY = Math.max(0, (y - 28) >> 2), maxY = Math.min(WAVE_H - 1, (y + 28) >> 2);
-    for (let iy = minY; iy <= maxY; iy++) for (let ix = minX; ix <= maxX; ix++) {
-      const dx = ix * 4 + 2 - x, dy = iy * 4 + 2 - y;
-      const along = (dx * c + dy * s) / 25, across = (dy * c - dx * s) / 20;
-      const weight = 1 - along * along - across * across;
-      if (weight <= .07) continue;
-      const i = ix + WAVE_W * iy;
-      this.compression[i] = tick * 256 + Math.floor(weight * 255);
-    }
-  }
-
   private track(side: number, travel: number) {
     const old = this.previous, p = this.pose, offset = (side === 0 ? -1 : 1) * TRACK_GAUGE / 2;
     const x = p.x - Math.sin(p.heading) * offset;
     const y = p.y + Math.cos(p.heading) * offset;
     if (this.world.surface(x, y) === WATER) this.wetness[side] = 1;
     else this.wetness[side] = Math.max(0, this.wetness[side] - STEP * .062 - Math.abs(travel) * .0017);
-    if (!this.effects) return;
     const distance = Math.abs(travel);
     const remainder = this.trackRemainder[side];
     for (let along = TRACK_SPACING - remainder; along <= distance; along += TRACK_SPACING) {
@@ -503,6 +575,7 @@ export class Simulation {
       const slip = travel / STEP;
       const surface = this.world.surface(midX, midY);
       if (surface === WATER) {
+        if (!this.effects) continue;
         const rear = Math.sign(slip) * 11;
         const tx = midX - cos * rear, ty = midY - sin * rear;
         this.water.impulse(midX, midY, -.13 - Math.abs(slip) * .022);
@@ -513,7 +586,8 @@ export class Simulation {
           power, SPRAY, 1 + (power / 6 | 0));
       } else {
         this.tracks.imprint(midX, midY, heading, this.tick, this.wetness[side], side);
-        if (Math.abs(slip) >= 13 && surface === DIRT && this.wetness[side] < .25) {
+        this.world.pressTrack(midX,midY,heading,.55 + Math.min(.75,Math.abs(slip) * .025));
+        if (this.effects && Math.abs(slip) >= 13 && surface === DIRT && this.wetness[side] < .25) {
           this.particles.emit(midX, midY, this.world.groundElevation(midX, midY) + .4, -cos * slip * .19, -sin * slip * .19, 4, DUST, 1);
         }
       }

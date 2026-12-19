@@ -96,10 +96,13 @@ export function vehicleModels() {
     .fillBox(6, 33, 2, 8, 37, 7, navy, MAT_SATIN)
     .fillBox(2, 35, 5, 2, 37, 6, cyan, MAT_GLASS, true)
     .fillBox(6, 35, 5, 6, 37, 6, cyan, MAT_GLASS, true);
-  for (let y = 11; y < 33; y += 3) {
-    gun.fillBox(3, y, 6, 5, y + 1, 6, cyan, MAT_GLASS, true);
-    gun.set(0, y, 5, y < 21 ? vent : faction, MAT_SATIN, y < 21);
-  }
+  gun.fillBox(3, 10, 6, 5, 31, 7, cyan, MAT_GLASS, true)
+    .fillBox(2, 12, 6, 2, 20, 7, navy)
+    .fillBox(6, 12, 6, 6, 20, 7, navy)
+    .fillBox(0, 7, 4, 1, 13, 5, vent, MAT_SATIN, true)
+    .fillBox(7, 7, 4, 8, 13, 5, vent, MAT_SATIN, true)
+    .fillBox(0, 28, 4, 1, 31, 6, faction)
+    .fillBox(7, 28, 4, 8, 31, 6, faction);
   const tracks: Volume[] = [];
   for (let frame = 0; frame < 12; frame++) {
     const a = createVolume(11, 55, 14);
@@ -285,12 +288,24 @@ function fern(variant: number) {
   return a.build({ normals: true });
 }
 
+function stump(variant: number) {
+  const b = createVolume(17,17,13);
+  b.fillCylinder(8,8,0,2,6,[50,37,55]).fillCylinder(8,8,3,7,4.7,[71,54,81])
+    .fillCylinder(8,8,8,9,4,[123,89,116],MAT_SATIN)
+    .fillCylinder(8,8,9,9,2.4,[162,129,114],MAT_SATIN);
+  for (let n = 0; n < 8; n++) {
+    const a = n * Math.PI / 4 + variant;
+    b.set(Math.round(8 + Math.cos(a) * 3.9),Math.round(8 + Math.sin(a) * 3.9),10 + n % 2,[104,76,99]);
+  }
+  return b.build({normals:true});
+}
+
 export interface ScenerySprite { color: Uint32Array; normal: Uint32Array; depth: Float32Array; width: number; height: number; ox: number; oy: number }
 
 export function sceneryModels(view = new Projection()) {
   const sprites: ScenerySprite[] = [];
-  for (let kind = 0; kind < 6; kind++) for (let variant = 0; variant < 3; variant++) {
-    const vol = kind < 2 ? canopy(kind, variant) : kind === 2 ? outcrop(variant) : kind === 3 ? crystal(variant) : kind === 4 ? relay(variant) : fern(variant);
+  for (let kind = 0; kind < 7; kind++) for (let variant = 0; variant < 3; variant++) {
+    const vol = kind < 2 ? canopy(kind, variant) : kind === 2 ? outcrop(variant) : kind === 3 ? crystal(variant) : kind === 4 ? relay(variant) : kind === 5 ? fern(variant) : stump(variant);
     const width = vol.w + 4, height = Math.ceil(vol.h * view.lift + vol.l * view.squash) + 7;
     const ox = width >> 1, oy = Math.ceil(vol.h * view.lift + vol.l * view.squash * .5) + 3;
     const s = createStage(width, height);

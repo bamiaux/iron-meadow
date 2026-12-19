@@ -44,6 +44,9 @@ export class Lighting {
   blastY = 0;
   blastZ = 1;
   charge = 1;
+  groundBounce = 0;
+  warmBounce = 0;
+  energyBounce = 0;
 
   update(state: number) {
     const value = Math.round(clamp(state, 0, 2) * 120) / 120;
@@ -75,9 +78,16 @@ export class Lighting {
       for (let j = 0; j < 64; j++) {
         const f = j < 33 ? .48 + j * .031 : 1.47;
         const beam = Math.max(0, j - 32) / 31;
-        table[i * 64 + j] = rgba(r * this.red * f + this.fill + beam * (r * .68 + 42),
-          g * this.green * (f * .93 + .07) + this.fill + beam * (g * .59 + 31),
-          b * this.blue * (f * .76 + .24) + this.fill + 2 + beam * 18);
+        const shadow = clamp((22 - j) / 23);
+        const sun = clamp((j - 15) / 30);
+        const vegetation = palette === LEAF_COLORS || i < 24;
+        const wet = palette !== LEAF_COLORS && i >= 56 && i < 96;
+        const mineral = palette !== LEAF_COLORS && i >= 144;
+        const sky = shadow * (wet ? 15 : mineral ? 19 : vegetation ? 13 : 17);
+        const warm = sun * (1 - this.night) * (vegetation ? 10 : wet ? 2 : 8);
+        table[i * 64 + j] = rgba(r * this.red * (f - shadow * .055) + this.fill + warm + beam * (r * .68 + 42),
+          g * this.green * (f * .93 + .07) + this.fill + sky * (vegetation ? .50 : .22) + beam * (g * .59 + 31),
+          b * this.blue * (f * .76 + .24) + this.fill + sky + 2 + beam * 18);
       }
     }
   }
@@ -95,9 +105,14 @@ export class Lighting {
     const f = .82 + (ndl > .55 ? 1 : ndl > .20 ? .55 : ndl > -.25 ? .06 : -.55) * this.key - this.vehicleShade;
     const flash = this.blastLight * Math.max(.08,
       (nx * this.blastX + ny * this.blastY + nz * this.blastZ) * this.normalScale) * .74;
-    const red = (r * f + spec * 1.25) * this.red + this.fill;
-    const green = (g * (f * .94 + .06) + spec * 1.23) * this.green + this.fill;
-    const blue = (b * (f * .71 + .29) + spec * 1.33) * this.blue + this.fill + 7;
+    const up = clamp(nz * this.normalScale * .5 + .5);
+    const under = 1 - up;
+    const shade = clamp(.6 - ndl);
+    const red = (r * f + spec * 1.25) * this.red + this.fill + under * this.warmBounce * 21;
+    const green = (g * (f * .94 + .06) + spec * 1.23) * this.green + this.fill +
+      under * (this.groundBounce * 24 + this.warmBounce * 8) + shade * this.energyBounce * 13;
+    const blue = (b * (f * .71 + .29) + spec * 1.33) * this.blue + this.fill + 7 +
+      up * shade * 13 + shade * this.energyBounce * 25;
     return rgba(red + (255 - red) * flash, green + (255 - green) * flash * .73, blue + (255 - blue) * flash * .39);
   };
 }

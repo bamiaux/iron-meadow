@@ -9,7 +9,9 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "playwright test",
     "evidence": "node tests/capture.mjs",
-    "evidence:p1": "node tests/capture-p1.mjs"
+    "evidence:p1": "node tests/capture-p1.mjs",
+    "evidence:p2": "node tests/capture-p2.mjs",
+    "compare:cannon": "node tests/compare-cannon.mjs"
   },
   "dependencies": {
     "ply2d": "0.1.1"

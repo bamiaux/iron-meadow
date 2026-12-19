@@ -10,14 +10,23 @@ interface View {
   depth(y: number, z: number): number;
 }
 
-const FIRE = [0xff332449, 0xff432467, 0xff432aa4, 0xff354ee1, 0xff3c89ff, 0xff5ec5ff, 0xffaef2ff, 0xffe6ffff];
-const SMOKE = [0xff39233e, 0xff4a3150, 0xff625172, 0xff76607d, 0xff9f7b95, 0xffb49aaa];
-const NIGHT_SMOKE = [0xff29203b, 0xff3d2c54, 0xff524375, 0xff704a88, 0xff936797, 0xffb293ad];
+const FIRE = [rgba(38,15,28), rgba(90,19,32), rgba(159,29,39), rgba(221,54,30),
+  rgba(249,97,30), rgba(255,154,45), rgba(255,200,77), rgba(255,237,137), rgba(255,253,216)];
+const SMOKE = [rgba(9,11,18), rgba(20,23,35), rgba(34,39,56), rgba(65,73,90), rgba(105,115,131)];
 const SPLASH = [0xff805833, 0xffab7f36, 0xffceac42, 0xffe5d662, 0xffe7ed98, 0xffecf9cc, 0xfffaffed];
 const MUZZLE = [0xff95625c, 0xffce893c, 0xfff0b045, 0xfff5df62, 0xfff6f7a5, 0xfff9ffee, 0xffffffff];
-const EARTH = [0xff45354a, 0xff684e70, 0xff6d6098, 0xffa085b0, 0xff65536c];
 
 export class ImpactPainter {
+  private smoke = new Float32Array(210 * 210);
+  private coal = new Float32Array(210 * 210);
+  private smokeDepth = new Float32Array(210 * 210);
+  private fireDepth = new Float32Array(210 * 210);
+  private x0 = 0;
+  private y0 = 0;
+  private cols = 0;
+  private rows = 0;
+  private sampling = 1;
+
   constructor(private readonly view: View) {}
 
   draw(fx: Destruction, alpha: number, night: number) {
@@ -59,36 +68,111 @@ export class ImpactPainter {
     }
   }
 
-  private fire(b: Blast, scale: number, night: number) {
-    const t = b.age, fadeSmoke = clamp((3.72 - t) / 1.08);
-    if (t > .12) {
-      const move = t * (14 - t * 1.6);
-      for (let i = 0; i < 13; i++) {
-        const a = i * 2.39996 + b.seed, n = hash(i, b.seed | 0);
-        const radial = (5 + n * 16) * Math.min(1.75, t * 2.2);
-        const lift = (t * (13 + n * 11) + (i % 4) * 5 + 2) * scale;
-        const r = (5 + n * 9 + t * 2.0) * scale * (1 - clamp((t - 1.4) * .17, 0, .30));
-        this.mass(b.x + Math.cos(a) * radial + move * .64, b.y + Math.sin(a) * radial + move * .35 - Math.max(0, 12 - t * 9),
-          b.z + lift, r, r * (.83 + n * .36), night > .30 ? NIGHT_SMOKE : SMOKE,
-          .46 - t * .11 + Math.max(0, .48 - lift * .008) * Math.max(0, 1 - t * .9),
-          b.seed + i * 57, fadeSmoke * clamp((t - .23) * 5.2), 1);
+  private fire(blast: Blast, size: number, night: number) {
+    const { view } = this, age = blast.age, scale = view.scale * size;
+    const baseX = view.projectX(blast.x), baseY = view.projectY(blast.y,blast.z);
+    const spread = 48 + age * 10, lift = 73 + age * 25;
+    this.x0 = Math.max(0, Math.floor(baseX - scale * spread));
+    this.y0 = Math.max(0, Math.floor(baseY - scale * lift));
+    this.sampling = Math.max(1, Math.floor(view.scale * .86));
+    this.cols = Math.ceil((Math.min(view.width,baseX + scale * (spread + 28)) - this.x0) / this.sampling);
+    this.rows = Math.ceil((Math.min(view.height,baseY + scale * 26) - this.y0) / this.sampling);
+    if (this.cols < 1 || this.rows < 1) return;
+    const area = this.cols * this.rows;
+    if (area > this.smoke.length) {
+      this.smoke = new Float32Array(area); this.coal = new Float32Array(area);
+      this.smokeDepth = new Float32Array(area); this.fireDepth = new Float32Array(area);
+    }
+    this.smoke.fill(0,0,area); this.coal.fill(0,0,area);
+    this.smokeDepth.fill(-1e9,0,area); this.fireDepth.fill(-1e9,0,area);
+    const growth = Math.pow(clamp((age + .012) * 4.65), .62);
+    const airflow = .55 + Math.sin(blast.seed) * .32;
+    const drift = age * (7.5 + age * 3.0) * airflow;
+    const breakup = clamp((age - 1.77) / 3.1);
+    const vapor = clamp((age - .085) * 5.2) * (1 - breakup * .87);
+    if (vapor > 0) {
+      for (let layer = 0; layer < 4; layer++) {
+        const f = layer / 3, curl = Math.sin(age * 1.28 + f * 3.9 + blast.seed) * (3 + age * 2.7);
+        this.density(this.smoke,this.smokeDepth,blast.x + (drift * (.45 + f * .64) + curl) * size,
+          blast.y + (f * drift * .31 - 4.5) * size, blast.z + (5 + f * 32 + age * (6 + f * 10)) * size,
+          (8 + f * 6 + age * 1.2) * size, (12 + f * 5 + age * 1.4) * size,
+          vapor * (.59 - breakup * .27), blast.seed + layer * 91);
+      }
+      for (let i = 0; i < 10; i++) {
+        const seed = hash(i, blast.seed | 0, 11), a = i * 2.39996 + blast.seed + age * (.71 + seed * .26);
+        const layer = (i % 5) / 4, reach = (8 + 14 * seed) * (growth + age * .096);
+        const loft = growth * (8 + layer * 24) + age * (7 + layer * 11);
+        const roll = Math.sin(age * 2.1 + i * .73) * (3 + age * 2);
+        this.density(this.smoke,this.smokeDepth, blast.x + (Math.cos(a) * reach + drift + roll) * size,
+          blast.y + (Math.sin(a) * reach + drift * .31 - 7) * size, blast.z + loft * size,
+          (8 + layer * 7 + seed * 5 + age * 1.7) * size, (9 + seed * 7 + age * 2.6) * size,
+          vapor * (1.01 + seed * .32 - breakup * layer * .42), blast.seed + i * 41);
       }
     }
-    if (t < 1.07) {
-      const grow = clamp((t + .025) * 5.2);
-      const heat = clamp(1.1 - t * .91);
-      for (let i = 0; i < 13; i++) {
-        const a = i * 2.39996 + b.seed, n = hash(i, b.seed | 0, 73);
-        const radial = (i < 9 ? 4 + 22 * n : 1 + n * 5) * (grow + t * .21) * scale;
-        const lift = (i < 9 ? 6 + n * 17 + 12 * t : 16 + (i - 9) * 9 + t * 17) * grow * scale;
-        const r = (7 + n * 8 + Math.sin(t * 11 + i) * 1.8) * grow * (1.13 - t * .39) * scale;
-        this.mass(b.x + Math.cos(a) * radial, b.y + Math.sin(a) * radial, b.z + lift,
-          r, r * (i > 8 ? 1.17 : .88), FIRE, heat - n * .33, b.seed + i * 41, clamp((1.13 - t) * 3.3), 0);
+    if (age < 1.58) {
+      const burning = clamp((1.57 - age) * 1.6);
+      for (let i = 0; i < 9; i++) {
+        const n = hash(i,blast.seed | 0,72), a = i * 2.39996 + blast.seed;
+        const outward = (4 + n * 17) * growth, height = (5 + n * 17 + (i % 3) * 6) * growth;
+        this.density(this.coal,this.fireDepth,blast.x + (Math.cos(a) * outward + drift * .27) * size,
+          blast.y + (Math.sin(a) * outward + 2.5) * size,blast.z + (height + age * 6) * size,
+          (7 + n * 9) * growth * size,(7 + n * 15) * growth * size,burning * (1.15 + n * .31),
+          blast.seed + i * 32);
       }
-      if (t < .45) {
-        this.mass(b.x - 3, b.y + 6, b.z + (5 + t * 36) * scale,
-          (9 + grow * 11) * scale, (8 + grow * 9) * scale, FIRE, 1.7 - t * 2.2, b.seed, 1, 0);
+    }
+    const { stage: { buf32, zBuf }, width, height } = view;
+    const ignition = clamp((.61 - age) * 2.26);
+    for (let y = 0; y < this.rows; y++) for (let x = 0; x < this.cols; x++) {
+      const i = y * this.cols + x;
+      const density = this.smoke[i], flame = this.coal[i];
+      if (density < .17 && flame < .20) continue;
+      const wx = x * this.sampling + this.x0, wy = y * this.sampling + this.y0;
+      const grain = sine[(x * 109 + y * 62 + Math.round(age * 247) + (blast.seed | 0)) & 2047];
+      const driftPattern = sine[(x * 42 - y * 54 + Math.round(age * 439)) & 2047];
+      const d = density - breakup * (.20 + grain * .19 + driftPattern * .12);
+      const smokeOn = d > .17;
+      const fireOn = flame > .20;
+      const gz = this.smokeDepth[i], fz = this.fireDepth[i];
+      const edgeX = (x > 0 ? this.smoke[i - 1] : 0) - (x + 1 < this.cols ? this.smoke[i + 1] : 0);
+      const edgeY = (y > 0 ? this.smoke[i - this.cols] : 0) - (y + 1 < this.rows ? this.smoke[i + this.cols] : 0);
+      const edgeLight = clamp(.38 + edgeX * .73 + edgeY * .91 + grain * .14);
+      const smokeBand = clamp(Math.floor(edgeLight * 4.4 + (1 - clamp(d)) * .90 - night * .39), 0, 4);
+      const fireBand = clamp(Math.floor(1.0 + ignition * 4.2 + clamp(flame * .44) * (2.9 + ignition) +
+        grain * .53 + driftPattern * .32),0,8);
+      const amber = smokeOn ? mixColor(SMOKE[smokeBand], FIRE[Math.min(4,fireBand)], clamp(flame * .39) *
+        (fireOn && fz > gz - 11 ? .62 : .21)) : 0;
+      const fireFront = fireOn && (!smokeOn || fz >= gz - (5 + ignition * 11) * scale || flame > d * 1.45);
+      const ink = fireFront ? FIRE[fireBand] : amber;
+      const z = fireFront ? fz : gz;
+      const opacity = fireFront ? clamp(flame * 1.84) : clamp(d * 1.35 - .03) * (1 - breakup * .74);
+      if (opacity <= .05) continue;
+      for (let py = wy; py < Math.min(height,wy + this.sampling); py++) for (let px = wx; px < Math.min(width,wx + this.sampling); px++) {
+        const j = px + py * width;
+        if (z <= zBuf[j]) continue;
+        buf32[j] = mixColor(buf32[j],ink,opacity);
+        if (opacity >= .78) {
+          zBuf[j] = z; view.stage.idBuf[j] = 6 << 7; view.stage.emiBuf[j] = fireFront ? 1 : 0;
+        }
       }
+    }
+  }
+
+  private density(buffer: Float32Array, depths: Float32Array, x: number, y: number, z: number,
+    rx: number, ry: number, weight: number, phase: number) {
+    const wx = rx * this.view.scale / this.sampling, wy = ry * this.view.scale / this.sampling;
+    const sx = (this.view.projectX(x) - this.x0) / this.sampling, sy = (this.view.projectY(y,z) - this.y0) / this.sampling;
+    const minX = Math.max(0,Math.floor(sx - wx * 1.22)), maxX = Math.min(this.cols - 1,Math.ceil(sx + wx * 1.22));
+    const minY = Math.max(0,Math.floor(sy - wy * 1.22)), maxY = Math.min(this.rows - 1,Math.ceil(sy + wy * 1.22));
+    const depth = this.view.depth(y,z);
+    for (let j = minY; j <= maxY; j++) for (let i = minX; i <= maxX; i++) {
+      const u = (i - sx) / wx, v = (j - sy) / wy, r = u * u + v * v;
+      const folded = sine[((u * 720 + v * 553 + phase) | 0) & 2047] * .18 +
+        sine[((v * 1344 - u * 976 + phase * .71) | 0) & 2047] * .11;
+      const fill = 1 - r + folded;
+      if (fill <= 0) continue;
+      const k = j * this.cols + i;
+      buffer[k] += fill * fill * weight;
+      if (fill > .17) depths[k] = Math.max(depths[k],depth + Math.min(1,fill) * rx * this.view.scale * .56);
     }
   }
 
@@ -151,7 +235,7 @@ export class ImpactPainter {
         const r = Math.max(0, u * u + vv + lump * (style === 1 ? .085 : .039));
         const fx = ((px - sx) / Math.max(1, scale) + 99) | 0, fy = ((py - sy) / Math.max(1, scale) + 99) | 0;
         const grain = hash(fx >> 1, fy >> 1, seed | 0);
-        if (r > .91 + grain * .102 || (opacity < 1 && hash(fx >> 1, fy >> 1, (seed | 0) + 71) > opacity)) continue;
+        if (r > .91 + grain * .102) continue;
         const face = Math.sqrt(1 - r);
         const depth = rootDepth + face * wr * .75;
         const i = row + px;
@@ -161,14 +245,10 @@ export class ImpactPainter {
         const relay = style === 1 ? (.21 - u * .24 - v * .34 + face * .27 + heat * .47) :
           style === 2 ? (.37 - u * .13 - v * .29 + face * .35 + heat * .19) :
             (.11 - u * .12 - v * .12 + face * .42 + heat * .38);
-        let band = clamp(((relay + (grain - .48) * .14 + (stripe === 1 ? .055 : 0) - rim * .39) *
+        const band = clamp(((relay + (grain - .48) * .14 + (stripe === 1 ? .055 : 0) - rim * .39) *
           palette.length) | 0, 0, palette.length - 1);
-        if (rim > .2 && palette === FIRE) {
-          const inside = FIRE.indexOf(buf32[i]);
-          if (inside >= 0) band = Math.max(band, inside - 1);
-        }
-        buf32[i] = palette[band];
-        zBuf[i] = depth;
+        buf32[i] = opacity < 1 ? mixColor(buf32[i],palette[band],opacity) : palette[band];
+        if (opacity >= .75) zBuf[i] = depth;
       }
     }
   }
@@ -181,10 +261,8 @@ export class ImpactPainter {
       const x = p[i], y = p[i + 1], z = p[i + 2], age = p[i + 6], kind = p[i + 8], seed = p[i + 9];
       const sx = this.view.projectX(x), sy = this.view.projectY(y,z), depth = this.view.depth(y,z);
       if (kind === DUST_PUFF) {
-        const muzzle = p[i + 11] < 0;
-        if (seed > .45 && age > .07) this.mass(x, y, z, (1.5 + age * 4 + seed * 2) * (muzzle ? .7 : 1),
-          1.5 + age * 3, muzzle ? SMOKE : EARTH, muzzle ? .61 - age * .43 : .36, seed * 999,
-          clamp((1 - age / life) * .91), 1);
+        if (p[i + 11] < 0 && seed > .54 && age > .09) this.mass(x, y, z, 1.2 + age * 2 + seed * 2,
+          1 + age * 2, SMOKE, .42 - age * .29, seed * 999, clamp((1 - age / life) * .65), 1);
         continue;
       }
       if (kind === SOIL_CHIP) {
@@ -214,6 +292,11 @@ export class ImpactPainter {
     if (depth <= zBuf[i]) return;
     buf32[i] = c; zBuf[i] = depth;
   }
+}
+
+function mixColor(from: number, to: number, alpha: number) {
+  return rgba(mix(from & 255,to & 255,alpha),mix((from >>> 8) & 255,(to >>> 8) & 255,alpha),
+    mix((from >>> 16) & 255,(to >>> 16) & 255,alpha));
 }
 
 export function emissiveBounce(c: number, flash: number, wet: boolean) {

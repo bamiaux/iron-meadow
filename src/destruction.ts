@@ -1,4 +1,5 @@
 import { clamp, mix, random, TAU } from './math';
+import type { SceneryCollision } from './collision';
 import type { Pose, WaterField } from './simulation';
 import { World, WORLD_H, WORLD_W } from './world';
 
@@ -31,6 +32,8 @@ export class Destruction {
   waterHits = 0;
   shoreHits = 0;
   fired = 0;
+  sceneryHits = 0;
+  private readonly contact = new Float64Array(3);
   lastX = 0;
   lastY = 0;
   lastZ = 0;
@@ -48,7 +51,7 @@ export class Destruction {
   private nextBlast = 0;
   private rng = random(3987);
 
-  constructor(private readonly world: World, private readonly water: WaterField) {}
+  constructor(private readonly world: World, private readonly water: WaterField, private readonly scenery: SceneryCollision) {}
 
   request(x: number, y: number) {
     this.targetX = clamp(x, 12, WORLD_W - 12);
@@ -82,14 +85,14 @@ export class Destruction {
     for (let n = 0; n < 7; n++) this.fragment(x, y, z, EMBER, 17 + this.rng() * 34, heading + (this.rng() - .5) * .63, 1);
   }
 
-  impact(x: number, y: number, strength = 1) {
+  impact(x: number, y: number, strength = 1, elevation?: number) {
     const water = this.world.waterDepth(x, y) > .075;
     let shore = false;
     for (let i = 0; i < 8; i++) {
       const a = i * TAU / 8;
       if ((this.world.waterDepth(x + Math.cos(a) * 20, y + Math.sin(a) * 20) > .075) !== water) shore = true;
     }
-    const z = this.world.visibleSurfaceElevation(x, y);
+    const z = elevation ?? this.world.visibleSurfaceElevation(x, y);
     const seed = this.blast(x, y, z, water, shore, false, 0);
     this.lastX = x; this.lastY = y; this.lastZ = z;
     if (!water || shore) {
@@ -151,7 +154,16 @@ export class Destruction {
         const a = mix(age, end, n / 6) / duration;
         const x = mix(s[i + 2], s[i + 5], a), y = mix(s[i + 3], s[i + 6], a);
         const z = mix(s[i + 4], s[i + 7], a) + 4 * arc * a * (1 - a);
+        const hit = this.scenery.sweepShot(s[i + 8], s[i + 9], s[i + 10], x,y,z,this.contact);
         s[i + 8] = x; s[i + 9] = y; s[i + 10] = z;
+        if (hit) {
+          this.sceneryHits++;
+          hit.crushed = 1;
+          const [sx,sy,sz] = this.contact;
+          this.impact(sx,sy,.81,sz);
+          s[i] = 0;
+          break;
+        }
         if (z <= this.world.visibleSurfaceElevation(x, y) || a >= 1) {
           this.impact(x, y);
           s[i] = 0;
@@ -216,7 +228,7 @@ export class Destruction {
     for (const blast of this.blasts) {
       if (blast.age < 0) continue;
       blast.age += dt;
-      if (blast.age > (blast.muzzle ? .78 : 3.8)) { blast.age = -1; continue; }
+      if (blast.age > (blast.muzzle ? .78 : 4.88)) { blast.age = -1; continue; }
       if (blast.muzzle || blast.age > 1.68) continue;
       const front = 8 + blast.age * 93, reach = front + 26;
       const x0 = Math.max(0, (blast.x - reach) >> 3), x1 = Math.min(GRID_W - 1, (blast.x + reach) >> 3);
@@ -240,7 +252,7 @@ export class Destruction {
     this.rng = random(3987);
     this.shots.fill(0); this.fragments.fill(0); this.impulseStamp.fill(0);
     for (const b of this.blasts) b.age = -1;
-    this.nextShot = this.nextFragment = this.nextBlast = this.fired = 0;
+    this.nextShot = this.nextFragment = this.nextBlast = this.fired = this.sceneryHits = 0;
     this.landHits = this.waterHits = this.shoreHits = this.activeShots = this.activeFragments = 0;
     this.lastX = this.lastY = this.lastZ = this.peakEditMs = this.recoil = this.kick = this.cooldown = this.epoch = 0;
     this.projectileMs = this.particleMs = 0;
