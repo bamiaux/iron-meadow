@@ -161,18 +161,16 @@ fn vegetationAt(p:vec2f)->vec3f {
  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
 }
 fn wind(x:f32,y:f32)->vec2f {
- let carrier=sin(x*5.2+y*2.9-u.time*350.0);
- let gust=.16+pow(max(0.0,carrier),2.0)*.51;
- let cross=sin(x*-7.3+y*13.9-u.time*146.0);
- let breeze=gust+cross*.083+sin(x*1.8-y*3.2+u.time*43.0)*.12;
- return vec2f(breeze,sin(x*-7.3+y*13.9-u.time*146.0)*.095);
+ let phase=(x+y*.42)*.010-u.time*1.12;
+ let gust=.18+pow(max(0.0,sin(phase)),4.0)*.62+sin(phase*.67+u.time*.31)*.05;
+ return vec2f(gust,sin(phase-1.15)*.08);
 }
 @vertex fn vs(v:In,@builtin(vertex_index) vertex:u32)->Out {
  let x=v.base.x; let y=v.base.y; let h=v.base.w; let seed=f32(v.seed);
  var bend=vec2f((seed/2048.0-.45)*h*.54,(seed/2048.0-.47)*h*.25);
  var squash=1.0-v.damage*.82; var motion=vec3f(0.0);
  if u.effects>.5 {
-   let breeze=wind(x,y); let stem=.8+f32(v.seed%419u)*.0011;
+   let breeze=wind(x,y); let stem=.70+f32(v.seed)*.45/2048.0;
    let flutter=sin(u.time*276.0*(1.0+f32(v.seed%7u)*.064)+seed+x*12.0-y*4.0)*.084;
    motion=vegetationAt(vec2f(x,y));
    bend+=vec2f((breeze.x*stem+flutter)*h+motion.x*stem,(breeze.x*.31+breeze.y)*h+motion.y*stem);
@@ -187,17 +185,17 @@ fn wind(x:f32,y:f32)->vec2f {
  let root=vec3f(x,y,v.base.z); let tip=vec3f(x+bend.x,y+bend.y,v.base.z+height);
  let blade=array<vec3f,6>(root.xyz+vec3f(width,0.0),root.xyz-vec3f(width,0.0),tip,
    root.xyz-vec3f(width,0.0),tip,tip+vec3f(width*.55,0.0));
- let petal=array<vec3f,6>(tip+vec3f(-.8,0.0,0.0),tip+vec3f(0.0,-.8,0.0),tip+vec3f(.8,0.0,0.0),
-   tip+vec3f(-.8,0.0,0.0),tip+vec3f(.8,0.0,0.0),tip+vec3f(0.0,.8,0.0));
+ let petal=array<vec3f,6>(tip+vec3f(-1.1,0.0,0.0),tip+vec3f(0.0,-1.1,0.0),tip+vec3f(1.1,0.0,0.0),
+   tip+vec3f(-1.1,0.0,0.0),tip+vec3f(1.1,0.0,0.0),tip+vec3f(0.0,1.1,0.0));
  let p=select(blade[vertex%6u],petal[vertex%6u],vertex>=6u);
  let sx=floor((p.x-u.cameraX)*u.scale+u.width*.5)+.5;
  let sy=floor(((p.y-u.cameraY)*u.squash-p.z*u.lift)*u.scale+u.height*.5)+.5;
  let depth=p.y*u.depthY+p.z*u.depthZ; let near=u.cameraY*u.depthY;
  var color=v.color.rgb*(.62+max(0.0,dot(vec3f(0.0,0.0,1.0),normalize(vec3f(u.lightX,u.lightY,u.lightZ))))*.48);
  if vertex>=6u {
-   if v.flower==1u { color=vec3f(238.0,103.0,169.0)/255.0; }
-   else if v.flower==2u { color=vec3f(157.0,113.0,233.0)/255.0; }
-   else { color=vec3f(255.0,203.0,86.0)/255.0; }
+   if v.flower==1u { color=vec3f(246.0,226.0,179.0)/255.0; }
+   else if v.flower==2u { color=vec3f(238.0,103.0,169.0)/255.0; }
+   else { color=vec3f(157.0,113.0,233.0)/255.0; }
  }
  var out:Out;
  out.clip=vec4f(sx/u.width*2.0-1.0,1.0-sy/u.height*2.0,clamp(.5-(depth-near)/1150.0,0.0,1.0),1.0);
@@ -251,6 +249,8 @@ export class WebGpuRenderer {
   private normalAtlas!: GpuTexture;
   private depthAtlas!: GpuTexture;
   private terrainData: Float32Array;
+  private minTerrainZ = Infinity;
+  private maxTerrainZ = -Infinity;
   private actorBuffer: GpuBuffer;
   private actorCapacity = 8 * 1024 * 1024;
   private actorMeshBytes = 0;
@@ -490,10 +490,14 @@ export class WebGpuRenderer {
 
   private writeTerrainVertex(out: Float32Array, gx: number, gy: number, normal: Float32Array) {
     const x = gx * TERRAIN_STEP, y = gy * TERRAIN_STEP, z = this.world.visibleSurfaceElevation(x, y);
+    this.minTerrainZ = Math.min(this.minTerrainZ, z);
+    this.maxTerrainZ = Math.max(this.maxTerrainZ, z);
     const water = this.world.waterDepth(x, y) > 0, mat = water ? WATER : this.world.groundMaterial(x, y);
     const base = mat === GRASS_MATERIAL ? 0 : mat === DIRT ? 24 : mat === MUD ? 40 : mat === WATER ? 56 : mat === SOIL ? 112 : 144;
     const count = mat === GRASS_MATERIAL || mat === WATER ? 24 : 16;
-    const color = groundPalette[base + (hash(gx, gy, 47) * count | 0)];
+    const colorIndex = mat === GRASS_MATERIAL || mat === DIRT || mat === MUD
+      ? this.world.terrainColorIndex(x, y) : base + (hash(gx, gy, 47) * count | 0);
+    const color = groundPalette[colorIndex];
     if (water) { normal[0] = 0; normal[1] = 0; normal[2] = 1; } else this.world.surfaceNormal(x, y, normal);
     const i = (gx + gy * GRID_W) * FLOATS_PER_VERTEX;
     out[i] = x; out[i + 1] = y; out[i + 2] = z;
@@ -617,7 +621,9 @@ export class WebGpuRenderer {
     pass.setPipeline(this.meshPipeline); pass.setBindGroup(0, this.meshGroup);
     pass.setVertexBuffer(0, this.terrainBuffer); pass.setIndexBuffer(this.terrainIndex, 'uint32');
     const x0 = clamp((this._viewL / TERRAIN_STEP) | 0, 0, GRID_W - 2), x1 = clamp((this._viewR / TERRAIN_STEP + 1) | 0, 1, GRID_W - 1);
-    const y0 = clamp((this._viewT / TERRAIN_STEP) | 0, 0, GRID_H - 2), y1 = clamp((this._viewB / TERRAIN_STEP + 1) | 0, 1, GRID_H - 1);
+    const elevationScale = this.world.projection.lift / this.world.projection.squash;
+    const y0 = clamp(((this._viewT + this.minTerrainZ * elevationScale) / TERRAIN_STEP) | 0, 0, GRID_H - 2);
+    const y1 = clamp(((this._viewB + this.maxTerrainZ * elevationScale) / TERRAIN_STEP + 1) | 0, 1, GRID_H - 1);
     for (let y = y0; y < y1; y++) pass.drawIndexed((x1 - x0) * 6, 1, (y * (GRID_W - 1) + x0) * 6);
     this.drawActors(pass, sim, pose, time);
     this.drawSprites(pass, sim, time);
