@@ -6,7 +6,7 @@ The next visual milestone is one sunny, playable river crossing. The camera and 
 
 ### Scope and integration
 
-Work from the reviewed P3 implementation (#21). If it is still open, branch separately from its latest head and bring this section along as guidance. Keep the P3 branch and its evidence intact. Reconcile with main once P3 lands. Keep ply2d as the default and visual control. Target the opt-in WebGPU path and reuse shared procedural assets where useful. Check the control view when changing shared assets. No changes to driving, collision, picking, simulation state, terrain ownership or default backend.
+Start #22 on a fresh art branch from updated main after #21. Preserve the original P3 evidence. Keep ply2d as the default and visual control. Target the opt-in WebGPU path and reuse shared procedural assets where useful. Check the control view when changing shared assets. No changes to driving, collision, picking, simulation state, terrain ownership or default backend.
 
 Hardware qualification stays in #8. SwiftShader is acceptable for visual inspection with its adapter recorded. Verify the selected backend before capture. A ply2d fallback cannot stand in for WebGPU. Keep driver work, GPU timing sweeps, compiler research, GI, erosion and physical fluid simulation outside these missions. #14 starts after visual review of #33. Preserve the original P3 reference alongside the accepted art baseline.
 
