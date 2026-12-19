@@ -94,6 +94,19 @@ P3 keeps `ply2d` as the default. WebGPU is selected with `?renderer=webgpu`; a m
 
 The P2 tank reference is from commit `6e7517b` in Chromium 156. The P3 captures use Chromium 159 and a camera y-coordinate 23 world units different, so use this pair to inspect tank readability rather than pixel-level alignment.
 
+## P3.5 Living Ford
+
+The still-only capture uses the same fixed ford pose, camera, seed label, daylight and 640×360 logical resolution. Each PNG has a JSON sidecar with the selected adapter, visual time, source revision and replay command. The first pair records the pre-fix reference at `5f79740`; the #22 pair shows terrain coverage after elevation-aware draw bounds.
+
+```sh
+nix shell nixpkgs#chromium -c bash -c 'IRON_CHROMIUM="$(command -v chromium)" IRON_WEBGPU=swiftshader IRON_RENDERER=webgpu IRON_CAPTURE_NAME=22-after IRON_EXPECT_COVERAGE=1 node scripts/capture-p35-still.mjs'
+```
+
+| View | WebGPU | `ply2d` control |
+| --- | --- | --- |
+| Original ford reference | [PNG](evidence/p3.5/original-webgpu.png) | [PNG](evidence/p3.5/original-ply2d.png) |
+| #22 terrain coverage | [PNG](evidence/p3.5/22-after-webgpu.png) | [PNG](evidence/p3.5/22-after-ply2d.png) |
+
 ## P2 evidence
 
 The capture scripts write the P2 evidence to the ignored local directory `evidence/p2/`. Run them to regenerate these artifacts.

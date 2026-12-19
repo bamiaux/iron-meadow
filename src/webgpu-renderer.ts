@@ -251,6 +251,8 @@ export class WebGpuRenderer {
   private normalAtlas!: GpuTexture;
   private depthAtlas!: GpuTexture;
   private terrainData: Float32Array;
+  private minTerrainZ = Infinity;
+  private maxTerrainZ = -Infinity;
   private actorBuffer: GpuBuffer;
   private actorCapacity = 8 * 1024 * 1024;
   private actorMeshBytes = 0;
@@ -490,6 +492,8 @@ export class WebGpuRenderer {
 
   private writeTerrainVertex(out: Float32Array, gx: number, gy: number, normal: Float32Array) {
     const x = gx * TERRAIN_STEP, y = gy * TERRAIN_STEP, z = this.world.visibleSurfaceElevation(x, y);
+    this.minTerrainZ = Math.min(this.minTerrainZ, z);
+    this.maxTerrainZ = Math.max(this.maxTerrainZ, z);
     const water = this.world.waterDepth(x, y) > 0, mat = water ? WATER : this.world.groundMaterial(x, y);
     const base = mat === GRASS_MATERIAL ? 0 : mat === DIRT ? 24 : mat === MUD ? 40 : mat === WATER ? 56 : mat === SOIL ? 112 : 144;
     const count = mat === GRASS_MATERIAL || mat === WATER ? 24 : 16;
@@ -617,7 +621,9 @@ export class WebGpuRenderer {
     pass.setPipeline(this.meshPipeline); pass.setBindGroup(0, this.meshGroup);
     pass.setVertexBuffer(0, this.terrainBuffer); pass.setIndexBuffer(this.terrainIndex, 'uint32');
     const x0 = clamp((this._viewL / TERRAIN_STEP) | 0, 0, GRID_W - 2), x1 = clamp((this._viewR / TERRAIN_STEP + 1) | 0, 1, GRID_W - 1);
-    const y0 = clamp((this._viewT / TERRAIN_STEP) | 0, 0, GRID_H - 2), y1 = clamp((this._viewB / TERRAIN_STEP + 1) | 0, 1, GRID_H - 1);
+    const elevationScale = this.world.projection.lift / this.world.projection.squash;
+    const y0 = clamp(((this._viewT + this.minTerrainZ * elevationScale) / TERRAIN_STEP) | 0, 0, GRID_H - 2);
+    const y1 = clamp(((this._viewB + this.maxTerrainZ * elevationScale) / TERRAIN_STEP + 1) | 0, 1, GRID_H - 1);
     for (let y = y0; y < y1; y++) pass.drawIndexed((x1 - x0) * 6, 1, (y * (GRID_W - 1) + x0) * 6);
     this.drawActors(pass, sim, pose, time);
     this.drawSprites(pass, sim, time);
