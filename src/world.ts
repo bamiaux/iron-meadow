@@ -250,23 +250,33 @@ export class World {
     for (let j = 0; j < CELLS_H; j++) {
       for (let i = 0; i < CELLS_W; i++) {
         const blades: number[] = [];
-        for (let k = 0; k < 116; k++) {
-          const x = i * CELL + rng() * CELL, y = j * CELL + rng() * CELL;
-          const p = this.fieldIndex(x,y), m = this.connection[p] ? WATER : this.material[p];
-          if (m === WATER || m === ROCK || (m === MUD && rng() > .095) || (m === DIRT && rng() > .055)) continue;
+        for (let k = 0; k < 9; k++) {
+          const x = i * CELL + ((k % 3) + .5) * CELL / 3 + (rng() - .5) * 5;
+          const y = j * CELL + ((k / 3 | 0) + .5) * CELL / 3 + (rng() - .5) * 5;
           const clump = noise(x / 13, y / 15, 33);
+          if (rng() > .58 + clump * .42) continue;
           const meadow = noise(x / 38, y / 32, 94);
-          if (rng() > .65 + clump * .50) continue;
-          const wet = this.moisture[p] / 255;
           const patch = smooth((meadow * .82 + clump * .18 - .36) / .37);
           const height = 1.35 + rng() * 4.3 + clump * 4.7 + meadow * 3 + patch * 7.4;
-          const h = height * (m === DIRT ? .50 : .61 + smooth((clump * .65 + meadow * .35 - .28) / .48) * .53);
-          let flower = 0;
           const floral = noise(x / 31, y / 24, 632) * .65 + noise(x / 12, y / 15, 182) * .35;
-          if (m === MUD && clump > .52 && rng() > .73) flower = 3;
-          else if (floral > .60 && rng() < (floral - .51) * .78 && m === GRASS) flower = meadow > .54 ? 1 : clump > .60 ? 2 : 3;
-          const col = clamp(Math.floor(meadow * 7 + rng() * 5 - wet * 3), 0, 9);
-          blades.push(x, y, this.groundElevation(x,y), h, col, flower, rng() * 2048, 0);
+          const flowerType = floral > .88 ? 1 : floral > .84 ? 2 : floral > .80 ? 3 : 0;
+          const wet = this.moisture[this.fieldIndex(x, y)] / 255;
+          const color = clamp(Math.floor(meadow * 6 + clump * 3 - wet * 2), 0, 9);
+          const stems = 4 + (rng() * 6 | 0);
+          for (let stem = 0; stem < stems; stem++) {
+            const rootX = x + (rng() - .5) * 8, rootY = y + (rng() - .5) * 8;
+            const p = this.fieldIndex(rootX, rootY), m = this.connection[p] ? WATER : this.material[p];
+            if (m === WATER || m === ROCK || (m === MUD && rng() > .095) || (m === DIRT && rng() > .055)) continue;
+            const localClump = noise(rootX / 13, rootY / 15, 33);
+            const localMeadow = noise(rootX / 38, rootY / 32, 94);
+            if (rng() > .86 + localClump * .14) continue;
+            const localWet = this.moisture[p] / 255;
+            const localHeight = height + (rng() - .5) * 4.4;
+            const h = localHeight * (m === DIRT ? .50 : .61 + smooth((localClump * .65 + localMeadow * .35 - .28) / .48) * .53);
+            const flower = m === GRASS && flowerType && rng() < .13 ? flowerType : 0;
+            const col = clamp(Math.floor(color + (rng() - .5) * 2 - localWet * 2), 0, 9);
+            blades.push(rootX, rootY, this.groundElevation(rootX, rootY), h, col, flower, rng() * 2048, 0);
+          }
         }
         this.chunks.push({ blades: Float32Array.from(blades), revision: 0 });
       }

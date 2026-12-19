@@ -812,9 +812,10 @@ export class Renderer {
         }
         if (flower && squash > .46 && damage < .44) {
           const sx = tipX | 0, sy = tipY | 0;
-          const bright = colors[(9 + flower) * 64 + tipLight];
-          const pale = colors[(9 + flower) * 64 + clamp(tipLight + 6, 0, 63)];
-          const dark = colors[(9 + flower) * 64 + clamp(tipLight - 9, 0, 63)];
+          const flowerPalette = flower === 1 ? 13 : flower === 2 ? 10 : 11;
+          const bright = colors[flowerPalette * 64 + tipLight];
+          const pale = colors[flowerPalette * 64 + clamp(tipLight + 6, 0, 63)];
+          const dark = colors[flowerPalette * 64 + clamp(tipLight - 9, 0, 63)];
           this.pixel(sx, sy, tipD + .38, bright);
           if (scale > .75) {
             this.pixel(sx - 1, sy, tipD + .37, dark);
