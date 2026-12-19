@@ -497,7 +497,9 @@ export class WebGpuRenderer {
     const water = this.world.waterDepth(x, y) > 0, mat = water ? WATER : this.world.groundMaterial(x, y);
     const base = mat === GRASS_MATERIAL ? 0 : mat === DIRT ? 24 : mat === MUD ? 40 : mat === WATER ? 56 : mat === SOIL ? 112 : 144;
     const count = mat === GRASS_MATERIAL || mat === WATER ? 24 : 16;
-    const color = groundPalette[base + (hash(gx, gy, 47) * count | 0)];
+    const colorIndex = mat === GRASS_MATERIAL || mat === DIRT || mat === MUD
+      ? this.world.terrainColorIndex(x, y) : base + (hash(gx, gy, 47) * count | 0);
+    const color = groundPalette[colorIndex];
     if (water) { normal[0] = 0; normal[1] = 0; normal[2] = 1; } else this.world.surfaceNormal(x, y, normal);
     const i = (gx + gy * GRID_W) * FLOATS_PER_VERTEX;
     out[i] = x; out[i + 1] = y; out[i + 2] = z;

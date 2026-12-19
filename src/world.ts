@@ -27,9 +27,9 @@ const ford = (y: number) => Math.max(Math.exp(-((y - 836) ** 2) / 5200),
 const pair = (a: RGB, b: RGB, steps: number) => Array.from({ length: steps }, (_, i): RGB =>
   [mix(a[0], b[0], i / (steps - 1)), mix(a[1], b[1], i / (steps - 1)), mix(a[2], b[2], i / (steps - 1))]);
 export const groundPalette: RGB[] = [
-  ...pair([30, 92, 81], [99, 164, 83], 24),
-  ...pair([101, 83, 108], [187, 151, 129], 16),
-  ...pair([58, 68, 96], [117, 113, 137], 16),
+  ...pair([31, 74, 69], [171, 177, 78], 24),
+  ...pair([95, 67, 43], [184, 137, 69], 16),
+  ...pair([43, 62, 67], [105, 108, 86], 16),
   ...pair([22, 88, 147], [38, 214, 193], 24),
   ...pair([33, 113, 157], [96, 184, 184], 16),
   ...pair([77, 97, 137], [171, 168, 180], 16),
@@ -156,7 +156,9 @@ export class World {
         }
         if (this.material[p] === GRASS) {
           const field = noise(x / 42, y / 36, 109) * .43 + mid * .26 + large * .17 + grain * .14;
-          colors[p] = clamp((field - .20) * 32 - wet * 4, 0, 23);
+          const variation = hash(i >> 3, j >> 3, 517);
+          colors[p] = field < .36 ? 2 + (variation * 6 | 0) :
+            field > .65 ? 16 + (variation * 8 | 0) : 8 + (variation * 8 | 0);
         }
       }
     }
@@ -276,6 +278,7 @@ export class World {
   }
 
   groundMaterial(x: number, y: number) { return this.material[this.fieldIndex(x, y)]; }
+  terrainColorIndex(x: number, y: number) { return this.colors[this.fieldIndex(x, y)]; }
   surface(x: number, y: number) { return this.waterDepth(x, y) > 0 ? WATER : this.groundMaterial(x, y); }
 
   waterSurfaceElevation(x: number, y: number) {

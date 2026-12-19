@@ -96,7 +96,7 @@ The P2 tank reference is from commit `6e7517b` in Chromium 156. The P3 captures 
 
 ## P3.5 Living Ford
 
-The still-only capture uses the same fixed ford pose, camera, seed label, daylight and 640×360 logical resolution. Each PNG has a JSON sidecar with the selected adapter, visual time, source revision and replay command. The first pair records the pre-fix reference at `5f79740`; the #22 pair shows terrain coverage after elevation-aware draw bounds.
+The still-only capture uses the same fixed ford pose, camera, seed label, daylight and 640×360 logical resolution. Each PNG has a JSON sidecar with the selected adapter, visual time, source revision and replay command. The first pair records the pre-fix reference at `5f79740`; #22 covers the projected terrain, and #23 groups the meadow into cool shade, warm turf and ochre paths.
 
 ```sh
 nix shell nixpkgs#chromium -c bash -c 'IRON_CHROMIUM="$(command -v chromium)" IRON_WEBGPU=swiftshader IRON_RENDERER=webgpu IRON_CAPTURE_NAME=22-after IRON_EXPECT_COVERAGE=1 node scripts/capture-p35-still.mjs'
@@ -106,6 +106,7 @@ nix shell nixpkgs#chromium -c bash -c 'IRON_CHROMIUM="$(command -v chromium)" IR
 | --- | --- | --- |
 | Original ford reference | [PNG](evidence/p3.5/original-webgpu.png) | [PNG](evidence/p3.5/original-ply2d.png) |
 | #22 terrain coverage | [PNG](evidence/p3.5/22-after-webgpu.png) | [PNG](evidence/p3.5/22-after-ply2d.png) |
+| #23 meadow palette | [PNG](evidence/p3.5/23-after-webgpu.png) | [PNG](evidence/p3.5/23-after-ply2d.png) |
 
 ## P2 evidence
 
