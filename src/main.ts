@@ -3,20 +3,24 @@ import { LIGHT_CLOCK, LIGHT_NAMES } from './lighting';
 import { clamp, mix } from './math';
 import { Renderer, phaseTime } from './renderer';
 import type { Camera } from './renderer';
+import { WebGpuRenderer } from './webgpu-renderer';
 import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const canvas = byId<HTMLCanvasElement>('world');
+const plyCanvas = byId<HTMLCanvasElement>('world');
+const gpuCanvas = byId<HTMLCanvasElement>('world-webgpu');
+let canvas = plyCanvas;
 const params = new URLSearchParams(location.search);
 const demoParam = params.get('demo');
-const demoMode = demoParam === 'destruction' || demoParam === 'verticality' || demoParam === 'polish' ? demoParam : demoParam === '1' ? 'drive' : false;
+const demoMode = demoParam === 'destruction' || demoParam === 'verticality' || demoParam === 'polish' || demoParam === 'idle' ? demoParam : demoParam === '1' ? 'drive' : false;
 const inspect = params.get('inspect') === '1';
 const paused = inspect && params.get('paused') === '1';
 
 const field = byId('field'), hud = byId('hud');
 const debug = byId('debug'), readout = byId('readout'), reticle = byId('reticle');
+const rendererStatus = byId('renderer-status');
 const speedLabel = byId('speed'), surfaceLabel = byId('surface'), lampLabel = byId('lamp-indicator');
 const lightingLabel = byId('lighting'), timeLabel = byId('field-clock'), effectLabel = byId('effects'), skyIcon = byId('sky-icon');
 const demoLabel = byId('demo'), phaseLabel = byId('demo-phase'), demoTime = byId('demo-time');
@@ -35,20 +39,43 @@ const statsValues = statsLabels.map(label => {
 const newPhases = ['Grass and first impact', 'Crater traverse', 'Overlapping impacts', 'River and bank', 'Sunset impacts', 'Nightfall'];
 const ridgePhases = ['Valley approach', 'Climb the ramp', 'Cross the plateau', 'Behind the ridge', 'Valley descent', 'Slope impact'];
 const phases = ['Meadow run', 'Independent tracks', 'River entry', 'The far bank', 'Golden hour', 'Moonlit crossing'];
+const idlePhases = ['Wind through the meadow'];
 
 requestAnimationFrame(() => requestAnimationFrame(start));
 
-function start() {
+async function start() {
   const world = new World();
   const sim = new Simulation(world);
-  const renderer = new Renderer(canvas, world);
+  const plyRenderer = new Renderer(plyCanvas, world);
+  let renderer: Renderer | WebGpuRenderer = plyRenderer;
+  const requestedRenderer = params.get('renderer') === 'webgpu';
+  let ready = false;
+  const fallback = (reason: string) => {
+    if (!(renderer instanceof WebGpuRenderer)) return;
+    renderer = plyRenderer; canvas = plyCanvas; gpuCanvas.hidden = true; plyCanvas.hidden = false;
+    rendererStatus.textContent = `ply2d fallback · WebGPU ${reason}`;
+    rendererStatus.hidden = false;
+    if (ready) render(1);
+  };
+  if (requestedRenderer) {
+    const result = await WebGpuRenderer.create(gpuCanvas, world, fallback);
+    if (result.renderer) {
+      renderer = result.renderer; canvas = gpuCanvas; gpuCanvas.hidden = false; plyCanvas.hidden = true;
+      rendererStatus.textContent = result.renderer.rendererStatus;
+    } else {
+      rendererStatus.textContent = `ply2d fallback · ${result.reason ?? 'WebGPU initialization failed'}`;
+    }
+  } else {
+    rendererStatus.textContent = 'ply2d · CPU raster';
+  }
+  rendererStatus.hidden = false;
   sim.demo = demoMode;
   demoLabel.hidden = !demoMode;
   const camera: Camera = { x: START_X + 31, y: START_Y - 38, zoom: 1, follow: true };
   const initialCamera = { ...camera };
   const fixedRidgeCamera = { x: 797, y: 689, zoom: 1.08, follow: false };
   if (demoMode === 'verticality') Object.assign(camera, fixedRidgeCamera);
-  if (demoMode === 'polish') camera.follow = false;
+  if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
   const keys = new Set<string>();
   const aim = new Float64Array(3);
   let bounds = canvas.getBoundingClientRect();
@@ -81,14 +108,14 @@ function start() {
   let dragging = false, pointer = false, hudDirty = true, last = 0, acc = 0, hudAt = 0, simTime = 0;
   const frameSamples = new Float32Array(240);
   const sorted = new Float32Array(240);
-  let frameCount = 0, frameCursor = 0, p50 = 0, p95 = 0, fps = 0;
+  let frameCount = 0, frameCursor = 0, p50 = 0, p95 = 0, p99 = 0, fps = 0;
 
   const reset = () => {
     sim.reset();
     canvas.style.cursor = '';
     sim.demo = demoMode;
     Object.assign(camera, demoMode === 'verticality' ? fixedRidgeCamera : initialCamera);
-    if (demoMode === 'polish') camera.follow = false;
+    if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
     zoomTarget = camera.zoom;
     mapRevision = -1;
     renderer.lighting.manualAzimuth = renderer.lighting.manualElevation = null;
@@ -126,9 +153,7 @@ function start() {
     const left = keys.has('KeyA') || keys.has('KeyQ') || keys.has('ArrowLeft');
     const right = keys.has('KeyD') || keys.has('ArrowRight');
     const x = Number(right) - Number(left), y = (Number(down) - Number(up)) / world.projection.squash;
-    const length = Math.hypot(x,y) || 1;
-    sim.inputX = x / length; sim.inputY = y / length;
-    if (x || y) sim.target = false;
+    sim.setDriveInput(x,y);
   };
 
   function pick(clientX: number, clientY: number) {
@@ -147,7 +172,7 @@ function start() {
     skyIcon.textContent = preset === 2 ? '☾' : preset === 1 ? '◒' : '✷';
     charge.style.setProperty('--charge', String(1 - sim.destruction.cooldown / .64));
     if (sim.demo) {
-      const timeline = sim.demo === 'verticality' ? ridgePhases : sim.demo === 'destruction' ? newPhases : phases;
+      const timeline = sim.demo === 'idle' ? idlePhases : sim.demo === 'verticality' ? ridgePhases : sim.demo === 'destruction' ? newPhases : phases;
       const duration = sim.demo === 'polish' ? POLISH_DURATION : sim.demo === 'verticality' ? 39 : sim.demo === 'destruction' ? 34 : 30;
       phaseLabel.textContent = sim.demo === 'polish' ? POLISH_SCENES[Math.max(0,sim.polishIndex)].name :
         timeline[Math.min(timeline.length - 1, Math.floor(sim.tick * STEP * timeline.length / duration))];
@@ -174,6 +199,7 @@ function start() {
       const start = sorted.length - frameCount;
       p50 = sorted[start + Math.floor((frameCount - 1) * .5)];
       p95 = sorted[start + Math.floor((frameCount - 1) * .95)];
+      p99 = sorted[start + Math.floor((frameCount - 1) * .99)];
       let total = 0;
       for (let i = start; i < sorted.length; i++) total += sorted[i];
       fps = 1000 * frameCount / total;
@@ -227,6 +253,7 @@ function start() {
     if (hudDirty || now - hudAt > 142) { renderHUD(frameTime); hudAt = now; }
     requestAnimationFrame(loop);
   }
+  ready = true;
 
   const driving = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyZ', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   addEventListener('keydown', e => {
@@ -261,8 +288,10 @@ function start() {
 
   addEventListener('keyup', e => keys.delete(e.code));
   addEventListener('blur', () => { keys.clear(); dragging = false; field.classList.remove('panning'); });
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-  canvas.addEventListener('pointermove', e => {
+  const bindCanvas = (target: HTMLCanvasElement) => {
+    target.addEventListener('contextmenu', e => { if (target === canvas) e.preventDefault(); });
+    target.addEventListener('pointermove', e => {
+    if (target !== canvas) return;
     mouseX = e.clientX; mouseY = e.clientY; pointer = true;
     if (dragging) {
       camera.x -= (e.clientX - dragX) * canvas.width / bounds.width * renderer.invScale;
@@ -276,13 +305,14 @@ function start() {
       reticle.style.left = e.clientX + 'px'; reticle.style.top = e.clientY + 'px';
       canvas.style.cursor = hud.hidden ? 'crosshair' : 'none';
     }
-  });
-  canvas.addEventListener('pointerleave', () => { pointer = false; reticle.hidden = true; });
-  canvas.addEventListener('pointerdown', e => {
+    });
+    target.addEventListener('pointerleave', () => { if (target === canvas) { pointer = false; reticle.hidden = true; } });
+    target.addEventListener('pointerdown', e => {
+    if (target !== canvas) return;
     if (e.button === 1) {
       e.preventDefault(); dragging = true; camera.follow = false;
       dragX = e.clientX; dragY = e.clientY; reticle.hidden = true;
-      canvas.setPointerCapture(e.pointerId);
+      target.setPointerCapture(e.pointerId);
       field.classList.add('panning');
     } else if (e.button === 2) {
       e.preventDefault();
@@ -295,14 +325,17 @@ function start() {
       pick(e.clientX, e.clientY);
       sim.destruction.request(aim[0], aim[1]);
     }
-  });
+    });
+    target.addEventListener('pointerup', stopPan);
+    target.addEventListener('lostpointercapture', stopPan);
+    target.addEventListener('wheel', e => {
+      if (target !== canvas) return;
+      e.preventDefault();
+      zoomTarget = clamp(zoomTarget * Math.exp(-e.deltaY * .0011), .67, 1.8);
+    }, { passive: false });
+  };
   function stopPan() { dragging = false; field.classList.remove('panning'); }
-  canvas.addEventListener('pointerup', stopPan);
-  canvas.addEventListener('lostpointercapture', stopPan);
-  canvas.addEventListener('wheel', e => {
-    e.preventDefault();
-    zoomTarget = clamp(zoomTarget * Math.exp(-e.deltaY * .0011), .67, 1.8);
-  }, { passive: false });
+  bindCanvas(plyCanvas); bindCanvas(gpuCanvas);
   azimuth.addEventListener('input', () => { renderer.lighting.manualAzimuth = Number(azimuth.value); hudDirty = true; });
   elevation.addEventListener('input', () => { renderer.lighting.manualElevation = Number(elevation.value); hudDirty = true; });
 
@@ -314,11 +347,15 @@ function start() {
   if (inspect) {
     const state = () => ({
       tick: sim.tick, x: sim.pose.x, y: sim.pose.y, heading: sim.pose.heading, turret: sim.pose.turret, speed: sim.velocity,
+      moveVX: sim.moveVX, moveVY: sim.moveVY,
       z: sim.pose.z, left: sim.pose.left, right: sim.pose.right, leftDistance: sim.trackDistances[0],
       rightDistance: sim.trackDistances[1], surface: sim.surface, waterDepth: sim.submerged, waveEnergy: sim.water.energy,
       particles: sim.particles.active, spray: sim.particles.totalSpray, maxSpray: sim.maxSpray, tracks: sim.tracks.active,
       leftTracks: sim.tracks.left, rightTracks: sim.tracks.right, wetTracks: sim.tracks.wetStamps, lighting: sim.lighting, headlights: sim.headlights,
-      effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, metrics: { ...renderer.metrics },
+      effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, p99, metrics: { ...renderer.metrics },
+      renderer: renderer instanceof WebGpuRenderer ? renderer.rendererStatus : 'ply2d · CPU raster',
+      gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
+      rendererMemoryBytes: renderer instanceof WebGpuRenderer ? renderer.memoryEstimateBytes : null,
       camera: { ...camera }, simTime, showcase: sim.polishIndex, rutRevision: world.rutRevision,
       rutSamples: world.rutSamples, rutMs: world.rutMs, springs: sim.vegetation.count,
       memory: (performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory?.usedJSHeapSize ?? null,
@@ -359,8 +396,35 @@ function start() {
       renderHUD(0);
       return state();
     };
+    const replayInput = (x: number, y: number, ticks: number, heading?: number, position?: [number,number]) => {
+      if (!paused) throw new Error('Input replay requires paused inspection mode');
+      if (position) {
+        sim.reset(); mapRevision = -1;
+        sim.pose.x = position[0]; sim.pose.y = position[1]; sim.pose.z = world.groundElevation(position[0],position[1]);
+        Object.assign(sim.previous,sim.pose); Object.assign(sim.visual,sim.pose);
+      }
+      sim.demo = false;
+      if (heading !== undefined) {
+        sim.pose.heading = sim.previous.heading = sim.visual.heading = heading;
+        sim.yawRate = sim.velocity = sim.moveVX = sim.moveVY = 0;
+        sim.reverse = false;
+      }
+      sim.setDriveInput(x,y);
+      for (let i = 0; i < ticks; i++) { sim.update(); updateCamera(STEP); }
+      render(1);
+      return state();
+    };
     Object.assign(window, { ironMeadow: {
-      state, advance, clock: () => sim.tick, terrain: query,
+      state, advance, replayInput, clock: () => sim.tick, terrain: query,
+      async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
+        if (renderer instanceof WebGpuRenderer) {
+          if (lastFrame) await renderer.captureCurrentTo(target);
+          else await renderer.captureTo(target, sim, sim.interpolate(1), camera, phaseTime(Math.max(0, sim.tick - 1)));
+        } else {
+          target.width = renderer.width; target.height = renderer.height;
+          target.getContext('2d')!.drawImage(canvas,0,0);
+        }
+      },
       surfacePixel: (x: number,y: number) => renderer.surfaceSample(x,y),
       depression: (x: number,y: number) => world.trackDepression(x,y),
       grassAt(x: number,y: number) {

@@ -88,7 +88,9 @@ export class World {
   private readonly baseSoil: Uint8Array;
   private readonly disturbed = new Set<number>();
   revision = 0;
+  surfaceRevision = 0;
   lastEdit: EditRegion | null = null;
+  lastSurfaceEdit: EditRegion | null = null;
   editMs = 0;
   atlasSamples = 0;
   readonly atlasY = new Float32Array(WORLD_W * ATLAS_H);
@@ -341,6 +343,8 @@ export class World {
     this.rasterRegion(l,r,top - 4,bottom + 4);
     this.rutSamples = this.atlasSamples;
     this.atlasSamples = previousSamples;
+    this.surfaceRevision++;
+    this.lastSurfaceEdit = { x0: l, x1: r, y0: y0 * 2, y1: y1 * 2, revision: this.surfaceRevision };
     this.updateRoots(l,r,y0 * 2 - 2,y1 * 2 + 2,false);
     this.rutX0 = FIELD_W; this.rutX1 = 0; this.rutY0 = FIELD_H; this.rutY1 = 0;
     this.rutRevision++;
@@ -517,6 +521,8 @@ export class World {
     this.normals(x0, x1, y0, y1);
     const l = Math.max(0, x0 * 2 - 2), r = Math.min(WORLD_W - 1, x1 * 2 + 2);
     this.revision++;
+    this.surfaceRevision++;
+    this.lastSurfaceEdit = { x0: l, x1: r, y0: y0 * 2, y1: y1 * 2, revision: this.surfaceRevision };
     this.lastEdit = { x0: l, x1: r, y0: Math.floor(top) - 6, y1: Math.ceil(bottom) + 6, revision: this.revision };
     this.rasterRegion(l, r, this.lastEdit.y0, this.lastEdit.y1);
     this.refreshWater(l, r, y0 * 2 - 4, y1 * 2 + 4);
@@ -533,7 +539,7 @@ export class World {
       for (let i = l >> 5; i <= r >> 5; i++) {
         const patch = this.chunks[i + j * CELLS_W];
         if (!patch) continue;
-        if (crater) patch.revision = this.revision;
+        patch.revision = this.surfaceRevision;
         for (let k = 0; k < patch.blades.length; k += BLADE_STRIDE) {
           const x = patch.blades[k], y = patch.blades[k + 1];
           if (x < l || x > r || y < top || y > bottom) continue;
@@ -580,7 +586,9 @@ export class World {
     this.rutRevision = this.rutSamples = this.rutMs = 0;
     for (const prop of this.props) prop.crushed = 0;
     this.revision = 0;
+    this.surfaceRevision = 0;
     this.lastEdit = null;
+    this.lastSurfaceEdit = null;
     this.editMs = this.atlasSamples = 0;
     for (const patch of this.chunks) patch.revision = 0;
   }

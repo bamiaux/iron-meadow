@@ -7,7 +7,7 @@ import type { Destruction } from './destruction';
 import { windX } from './vegetation';
 import type { SurfaceSample } from './surface-sample';
 import { clamp, mix, rgba, sine, SQUASH, TAU } from './math';
-import { sceneryModels, vehicleModels } from './models';
+import { sceneryModels, vehicleAnimation, vehicleModels } from './models';
 import { DUST, EXHAUST, PARTICLE_STRIDE, Simulation, SPRAY, STEP } from './simulation';
 import type { Pose } from './simulation';
 import { ATLAS_H, ATLAS_TOP, BLADE_STRIDE, CELL, CELLS_H, CELLS_W, WATER, WATER_BASE, WATER_STONE, World, WORLD_H, WORLD_W, groundPalette } from './world';
@@ -169,7 +169,7 @@ export class Renderer {
     this.lighting.update(sim.lighting);
     this.lighting.headlights = sim.headlights;
     this.lighting.normalScale = this.invScale;
-    this.prepareLight(p, sim.headlights, sim.effects, time, sim.destruction.recoil);
+    this.prepareLight(p, sim, time);
     this.transientLighting(sim.destruction, p);
     metrics.lighting = performance.now() - mark;
 
@@ -180,9 +180,9 @@ export class Renderer {
     this.drawWater(sim, p, time);
     metrics.water = performance.now() - mark;
 
-    this.drawScenery(sim.destruction);
+    this.drawScenery(sim.destruction,time);
     mark = performance.now();
-    this.drawVehicle(p, sim.headlights, sim.destruction.recoil, sim.destruction.cooldown);
+    this.drawVehicle(p, sim, time);
     metrics.vehicle = performance.now() - mark;
 
     mark = performance.now();
@@ -215,7 +215,7 @@ export class Renderer {
     }
   }
 
-  private prepareLight(p: Pose, headlights: boolean, effects: boolean, time: number, recoil: number) {
+  private prepareLight(p: Pose, sim: Simulation, time: number) {
     this.shadow.fill(0); this.beam.fill(0);
     this.contactShadow.fill(0); this.hullOcclusion.fill(0);
     const { width, height, scale, invScale, ox, oy, lighting } = this;
@@ -223,13 +223,13 @@ export class Renderer {
       const wx = (x + .5 - ox) * invScale;
       this.lookupX[x] = clamp(Math.floor(wx), 0, WORLD_W - 1);
       const ix = (wx * 1.39 - time * 10) | 0;
-      this.cloudX[x] = effects ? sine[ix & 2047] * 1.2 + sine[ix * 2 & 2047] * .64 : 0;
+      this.cloudX[x] = sim.effects ? sine[ix & 2047] * 1.2 + sine[ix * 2 & 2047] * .64 : 0;
     }
     for (let y = 0; y < height; y++) {
       const plane = (y + .5 - oy) * invScale;
       this.sourceY[y] = clamp(Math.floor(plane) - ATLAS_TOP, 0, ATLAS_H - 1);
       const iy = (plane * 3.2 - time * 7) | 0;
-      this.cloudY[y] = effects ? sine[iy & 2047] * 1.25 + sine[iy * 2 & 2047] * .39 : 0;
+      this.cloudY[y] = sim.effects ? sine[iy & 2047] * 1.25 + sine[iy * 2 & 2047] * .39 : 0;
     }
     this.shadeLand();
     const shx = lighting.sx, shy = lighting.sy, shade = lighting.shadow;
@@ -257,8 +257,8 @@ export class Renderer {
       }
     }
     const c = Math.cos(p.heading), s = Math.sin(p.heading);
-    this.projectVehicleShadow(p, c, s, recoil);
-    if (headlights) this.projectHeadlights(p, c, s);
+    this.projectVehicleShadow(p, c, s, sim, time);
+    if (sim.headlights) this.projectHeadlights(p, c, s);
   }
 
   private shadeLand() {
@@ -323,7 +323,7 @@ export class Renderer {
     }
   }
 
-  private projectVehicleShadow(p: Pose, c: number, s: number, recoil: number) {
+  private projectVehicleShadow(p: Pose, c: number, s: number, sim: Simulation, time: number) {
     const { lighting, width, height, world, lookupX, sourceY, scale, receiverBounds: bounds } = this;
     const centerX = this.projectX(p.x), centerY = this.projectY(p.y,p.z);
     const reach = 234 * scale;
@@ -331,7 +331,7 @@ export class Renderer {
     this.caster.clear(0);
     this.shadowPass = true;
     bounds[0] = bounds[2] = Infinity; bounds[1] = bounds[3] = -Infinity;
-    this.drawParts(p,false,recoil,0);
+    this.drawParts(p,sim,time,false);
     this.shadowPass = false;
     const { sx, sy, shadow: strength } = lighting;
     const dx = sx * 30, dy = sy * 30;
@@ -533,7 +533,7 @@ export class Renderer {
     }
   }
 
-  private drawScenery(destruction: Destruction) {
+  private drawScenery(destruction: Destruction, time: number) {
     const { stage: { buf32, zBuf, idBuf }, width, height, scale, viewL, viewR, viewT, viewB, lighting, beam } = this;
     const lx = lighting.light.lx / 127, ly = lighting.light.ly / 127, lz = lighting.light.lz / 127;
     for (const prop of this.world.props) {
@@ -543,7 +543,8 @@ export class Renderer {
       const size = prop.size * (broken && kind !== 0 ? .43 : 1);
       if (x < viewL - 59 || x > viewR + 59 || y < viewT - 125 || y > viewB + 269) continue;
       const impulse = destruction.impulseIndex(x,y);
-      const sway = impulse >= 0 && kind < 2 && destruction.impulseStamp[impulse] === destruction.epoch ? destruction.impulseX[impulse] * scale * 1.1 : 0;
+      const impactSway = impulse >= 0 && kind < 2 && destruction.impulseStamp[impulse] === destruction.epoch ? destruction.impulseX[impulse] * scale * 1.1 : 0;
+      const sway = impactSway + (kind < 2 ? windX(x,y,time) * scale * 4.2 : 0);
       const sprite = this.scenery[(broken && kind === 0 ? 6 : kind) * 3 + variant], s = Math.max(.39, scale * size), inv = 1 / s;
       const ox = Math.round(this.projectX(x) - sprite.ox * s), oy = Math.round(this.projectY(y, z) - sprite.oy * s);
       const x0 = Math.max(0, ox), x1 = Math.min(width, Math.ceil(ox + sprite.width * s));
@@ -672,22 +673,36 @@ export class Renderer {
     }
   }
 
-  private drawParts(p: Pose, lamps: boolean, recoil: number, cooldown: number) {
+  private drawParts(p: Pose, sim: Simulation, time: number, lamps: boolean) {
     const { matrix, models, lighting } = this;
+    const motion = vehicleAnimation(time, sim.velocity, sim.destruction.cooldown);
     this.orient(matrix, p.heading - TAU / 4, p.pitch, p.roll);
-    lighting.charge = 1 - cooldown / .64;
+    lighting.charge = 1 - sim.destruction.cooldown / .64;
     this.part(models.hull, p, 0, 0, 0, -21, -27, 0);
     const left = ((Math.floor(p.left / .3) % 12) + 12) % 12, right = ((Math.floor(p.right / .3) % 12) + 12) % 12;
     this.part(models.tracks[left], p, 17, 0, .15, -5, -27, 0, -1);
     this.part(models.tracks[right], p, -17, 0, .15, -5, -27, 0);
+    this.orient(matrix, p.heading - TAU / 4 + motion.fanAngle, p.pitch, p.roll);
+    this.part(models.fan, p, -11, -11, 14, -6, -6, 0);
+    this.part(models.fan, p, 11, -11, 14, -6, -6, 0);
+    this.orient(matrix, p.heading - TAU / 4, p.pitch, p.roll);
     if (lamps) this.part(models.lamps, p, 0, .55, .28, -21, -27, 0);
+    if (sim.brake > .13) this.part(models.brakeLights, p, 0, 0, 10, -15, -2, 0);
     this.orient(matrix, p.turret - TAU / 4, p.pitch * .72, p.roll * .65);
     this.part(models.turret, p, 0, -3, 12.1, -15, -15, 0);
-    this.part(models.gun, p, 0, 4 - recoil, 20, -4, -4, -4);
+    this.part(models.gun, p, 0, 4 - sim.destruction.recoil, 20, -4, -4, -4);
+    this.orient(matrix, p.turret - TAU / 4 + motion.radarAngle, p.pitch * .72, p.roll * .65);
+    this.part(models.radar, p, 0, -9, 36, -7, -7, 0);
+    this.orient(matrix, p.turret - TAU / 4, p.pitch * .72 + motion.antennaPitch, p.roll * .65 + motion.antennaRoll);
+    this.part(models.antenna, p, -10, -8, 34, -3, -3, 0);
+    this.orient(matrix, p.heading - TAU / 4, p.pitch, p.roll);
+    for (let i = 0; i < models.statusLights.length; i++) if (motion.status[i]) {
+      this.part(models.statusLights[i], p, (i - 1) * 9, -15 + i * 4, 17, -2, -2, 0);
+    }
 
   }
 
-  private drawVehicle(p: Pose, lamps: boolean, recoil: number, cooldown: number) {
+  private drawVehicle(p: Pose, sim: Simulation, time: number) {
     const centerX = this.projectX(p.x), centerY = this.projectY(p.y, p.z);
     const pad = 70 * this.scale;
     if (centerX < -pad || centerX > this.width + pad || centerY < -pad || centerY > this.height + pad) return;
@@ -695,10 +710,10 @@ export class Renderer {
     const surface = this.world.surface(p.x,p.y);
     lighting.groundBounce = surface === 0 ? 1 : surface === WATER ? .27 : 0;
     lighting.warmBounce = surface === 4 ? .8 : surface === 1 ? .35 : 0;
-    lighting.energyBounce = (.28 + (1 - cooldown / .64) * .29) * (1 + lighting.night);
+    lighting.energyBounce = (.28 + (1 - sim.destruction.cooldown / .64) * .29) * (1 + lighting.night);
     lighting.vehicleShade = -(.016 * (this.cloudX[clamp(centerX | 0, 0, this.width - 1)] +
       this.cloudY[clamp(centerY | 0, 0, this.height - 1)]));
-    this.drawParts(p,lamps,recoil,cooldown);
+    this.drawParts(p,sim,time,true);
 
     const w = this.width, { buf32, idBuf, zBuf } = this.stage;
     const x0 = Math.max(1, (centerX - pad) | 0), x1 = Math.min(w - 1, (centerX + pad) | 0);

@@ -64,9 +64,35 @@ npm test
 npm run build
 npm run evidence:p2
 npm run compare:cannon
+npm run compare:controls
+just browser-tests-software
+just evidence-p3
 ```
 
 Use `npm run evidence:p2 -- --frames-only` for screenshots and replay data, or `npm run evidence:p2 -- --video-only` to record the P2 showcase from the browser canvas. The capture script starts a local production preview. Set `IRON_CHROMIUM` to use an existing compatible Chromium executable. The P0 and P1 capture utilities remain available through `npm run evidence` and `npm run evidence:p1`.
+
+## P3 WebGPU evidence
+
+P3 keeps `ply2d` as the default. WebGPU is selected with `?renderer=webgpu`; a missing adapter is shown as a visible `ply2d` fallback. The matched captures use the same seed, tick, camera, lighting, viewport, and logical resolution. The scripts record the actual backend and classify software versus hardware adapters. See [P3 measurements and hardware limits](PERFORMANCE.md).
+
+`just evidence-p3` captures the software WebGPU path with Chromium and ffmpeg. To capture a supported hardware adapter, run `npm run build`, then run `npm run evidence:p3` with `IRON_CHROMIUM` set and `IRON_WEBGPU` unset. The capture script fails if Chromium falls back to `ply2d`. `just firefox-webgpu` probes Firefox's hardware adapter and compute path where the `bifrost-gpu` wrapper is available.
+
+`npm run compare:controls` expects the P2 baseline commit `6e7517b` at `http://127.0.0.1:4186` and P3 at `http://127.0.0.1:4173`; use `IRON_P2_URL` and `IRON_P3_URL` to select other running builds.
+
+| Scene | `ply2d` | WebGPU |
+| --- | --- | --- |
+| Idle, tick 0 | [PNG](evidence/p3/idle-000-ply2d.png) | [PNG](evidence/p3/idle-000-webgpu.png) |
+| Idle, tick 1800 | [PNG](evidence/p3/idle-030-ply2d.png) | [PNG](evidence/p3/idle-030-webgpu.png) |
+| Fixed-camera 30-second idle | [WebM](evidence/p3/idle-ply2d-30s.webm) | [WebM](evidence/p3/idle-webgpu-30s.webm) |
+| Ford | [PNG](evidence/p3/ford-ply2d.png) | [PNG](evidence/p3/ford-webgpu.png) |
+| Ridge | [PNG](evidence/p3/ridge-ply2d.png) | [PNG](evidence/p3/ridge-webgpu.png) |
+| Turret sweep | [Early](evidence/p3/turret-early-ply2d.png) · [Late](evidence/p3/turret-late-ply2d.png) | [Early](evidence/p3/turret-early-webgpu.png) · [Late](evidence/p3/turret-late-webgpu.png) |
+| Dusk and night impact | [Dusk](evidence/p3/dusk-impact-ply2d.png) · [Night](evidence/p3/night-impact-ply2d.png) | [Dusk](evidence/p3/dusk-impact-webgpu.png) · [Night](evidence/p3/night-impact-webgpu.png) |
+| Handling comparison | [P2 vs P3 data](evidence/p3/controls-vs-p2.json) | [Capture manifest](evidence/p3/captures.json) |
+| P2 tank-readability reference | [P2 daylight, commit `6e7517b`](evidence/p3/p2-daylight.png) | [P3 `ply2d`](evidence/p3/idle-000-ply2d.png) · [P3 WebGPU](evidence/p3/idle-000-webgpu.png) |
+| Renderer measurements | [Measurements](evidence/p3/measurements.json) | [Firefox adapter report](evidence/p3/firefox-webgpu-check.json) · [Fallback screenshot](evidence/p3/firefox-no-adapter-fallback.png) |
+
+The P2 tank reference is from commit `6e7517b` in Chromium 156. The P3 captures use Chromium 159 and a camera y-coordinate 23 world units different, so use this pair to inspect tank readability rather than pixel-level alignment.
 
 ## P2 evidence
 

@@ -72,7 +72,7 @@ The renderer exposes a diagnostic surface sample. For terrain it returns the alb
 
 Contact darkness and chassis occlusion use the actual terrain receiver. Directional vehicle shadows use a low-resolution ply2d pass of the articulated volumes in light space. Each terrain or water receiver looks up its own projected light ray and compares depth, so the hull and turret can cast across a slope or disappear behind its crest.
 
-## P3 — Browser WebGPU and driving (planned, #8)
+## P3 — Browser WebGPU and driving (#8)
 
 Baseline P2 is 6e7517b. The preceding sections describe the CPU implementation. Keep it playable throughout. Work sequentially through #11, #12, #6, #13 and #7, then report on #8. Preserve existing demos, controls, diagnostics and the static Vite build. One branch and one integrated PR are sufficient.
 
@@ -103,6 +103,12 @@ Capture 30 seconds at ?demo=idle with fixed camera, parked vehicle and no input 
 Compare identical seeds, ticks, camera and lighting across both backends. Also compare against P2 for handling and tank readability. Include tap/reversal input, slow turret sweep, slope, ford and dusk/night impacts. Test simulation parity, build and run browser tests. Document adapter, browser, resolution, P50/P95/P99, CPU time, GPU time when supported and memory estimates in PERFORMANCE.md. Target 60 FPS at 640×360. Distinguish software and hardware adapters. If hardware is unavailable, report the gap and provide reproducible commands.
 
 Make matched images and short clips accessible for review via the PR or linked artifacts. Ignored local paths alone are insufficient. State which renderer should ship and why. Leave the default switch and merge for review.
+
+### P3 validation status
+
+The opt-in WebGPU backend, shared simulation, input changes, matched captures, and software-adapter browser tests are ready for review. Keep `ply2d` as the shipping default. This host exposes an NVIDIA RTX 2080 SUPER through Vulkan, but Chromium 159 and Firefox 162 both return no WebGPU adapter; no hardware-WebGPU performance result is available. The SwiftShader path verifies rendering and gameplay parity but misses the 60 FPS target, so it cannot qualify hardware performance. The matched captures also show differences in river coverage and steep-face shading. See [P3 evidence](README.md#p3-webgpu-evidence) and [P3 performance results](PERFORMANCE.md#p3-webgpu-and-driving).
+
+On a host with a browser-visible hardware adapter, run `just gpu-info`, then `nix shell nixpkgs#chromium nixpkgs#ffmpeg -c bash -c 'IRON_CHROMIUM="$(command -v chromium)" node tests/capture-p3.mjs'` to collect hardware measurements. `just evidence-p3` captures the reproducible SwiftShader path; `just firefox-webgpu` checks Firefox adapter and compute support.
 
 ### Follow-ups outside P3
 

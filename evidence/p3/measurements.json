@@ -1,0 +1,64 @@
+{
+  "browser": "159.0.8154.107",
+  "cpu": "AMD Ryzen 9 3900X 12-Core Processor",
+  "viewport": "1280 × 720",
+  "logicalResolution": "640 × 360",
+  "runs": [
+    {
+      "backend": "ply2d",
+      "status": "ply2d · CPU raster",
+      "adapterClass": null,
+      "startTick": 11,
+      "endTick": 612,
+      "elapsedSimulationSeconds": 10.016666666666667,
+      "fps": 59.752027229320774,
+      "frameP50Ms": 16.700000762939453,
+      "frameP95Ms": 16.799999237060547,
+      "frameP99Ms": 16.799999237060547,
+      "cpuRenderSubmitMs": 12.899999998509884,
+      "cpuSimulationMs": 0.30000000074505806,
+      "gpuTimeMs": null,
+      "rendererEstimateBytes": null,
+      "jsHeapStart": {
+        "usedSize": 8747668,
+        "totalSize": 17645568,
+        "embedderHeapUsedSize": 1805000,
+        "backingStorageSize": 153227199
+      },
+      "jsHeapEnd": {
+        "usedSize": 7003964,
+        "totalSize": 16596992,
+        "embedderHeapUsedSize": 9727968,
+        "backingStorageSize": 140184474
+      }
+    },
+    {
+      "backend": "webgpu",
+      "status": "google swiftshader · WebGPU",
+      "adapterClass": "software",
+      "startTick": 11,
+      "endTick": 146,
+      "elapsedSimulationSeconds": 2.25,
+      "fps": 1.6749263624492867,
+      "frameP50Ms": 600,
+      "frameP95Ms": 633.2999877929688,
+      "frameP99Ms": 633.2999877929688,
+      "cpuRenderSubmitMs": 1.6000000014901161,
+      "cpuSimulationMs": 2.199999999254942,
+      "gpuTimeMs": 561.138225,
+      "rendererEstimateBytes": 73464560,
+      "jsHeapStart": {
+        "usedSize": 100482272,
+        "totalSize": 152334336,
+        "embedderHeapUsedSize": 1535048,
+        "backingStorageSize": 189054866
+      },
+      "jsHeapEnd": {
+        "usedSize": 20068432,
+        "totalSize": 73220096,
+        "embedderHeapUsedSize": 3292120,
+        "backingStorageSize": 166475547
+      }
+    }
+  ]
+}

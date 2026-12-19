@@ -224,6 +224,9 @@ export class Simulation {
   steer = 0;
   inputX = 0;
   inputY = 0;
+  moveVX = 0;
+  moveVY = 0;
+  brake = 0;
   reverse = false;
   readonly collision: VehicleCollision;
   private readonly support = { height: 0, pitch: 0, roll: 0 };
@@ -241,7 +244,7 @@ export class Simulation {
   lighting = 0;
   headlights = false;
   effects = true;
-  demo: 'drive' | 'destruction' | 'verticality' | 'polish' | false = false;
+  demo: 'drive' | 'destruction' | 'verticality' | 'polish' | 'idle' | false = false;
   readonly destruction: Destruction;
   blocked = 0;
   polishIndex = -1;
@@ -259,6 +262,13 @@ export class Simulation {
     this.reset();
   }
 
+  setDriveInput(x: number, y: number) {
+    const length = Math.hypot(x, y) || 1;
+    this.inputX = x / length;
+    this.inputY = y / length;
+    if (x || y) this.target = false;
+  }
+
   reset() {
     this.world.reset();
     this.destruction.reset();
@@ -266,12 +276,14 @@ export class Simulation {
     this.polishIndex = -1;
     this.collision.blocks = this.collision.crushes = 0;
     this.inputX = this.inputY = this.throttle = this.steer = 0;
+    this.brake = 0;
     this.reverse = false;
     Object.assign(this.pose, startingPose);
     this.pose.z = this.world.groundElevation(START_X, START_Y);
     Object.assign(this.previous, this.pose);
     Object.assign(this.visual, this.pose);
     this.tick = this.velocity = this.yawRate = this.turretRate = this.submerged = this.maxSpray = 0;
+    this.moveVX = this.moveVY = 0;
     this.surface = this.world.surface(START_X, START_Y);
     this.target = this.aim = this.headlights = false;
     this.effects = true;
@@ -423,6 +435,7 @@ export class Simulation {
     this.tick++;
     if (this.demo === 'drive') this.demonstrate();
     else if (this.demo === 'polish') this.stagePolish();
+    else if (this.demo === 'idle') { this.throttle = this.steer = 0; this.target = this.aim = false; }
     else if (this.demo) this.stageDestruction();
     this.destruction.begin(STEP);
 
@@ -432,7 +445,8 @@ export class Simulation {
     const water = this.surface === WATER;
     const grip = water ? .63 : this.surface === MUD ? .74 : this.surface === GRASS ? .96 : 1;
     let throttle = this.throttle, steer = this.steer;
-    if (this.demo && this.target) {
+    let driveX = 0, driveY = 0, demand = 0;
+    if (this.demo && this.demo !== 'idle' && this.target) {
       const dx = this.targetX - p.x, dy = this.targetY - p.y;
       const diff = angle(Math.atan2(dy, dx) - p.heading), distance = Math.hypot(dx, dy);
       if (distance < 4.5) { this.target = false; throttle = 0; steer = 0; }
@@ -441,46 +455,75 @@ export class Simulation {
         steer = clamp(diff * 2.45, -1, 1);
       }
     } else if (!this.demo) {
-      let x = this.inputX, y = this.inputY, demand = Math.hypot(x,y);
-      if (this.target) {
-        x = this.targetX - p.x; y = this.targetY - p.y;
-        const distance = Math.hypot(x,y);
+      driveX = this.inputX; driveY = this.inputY;
+      demand = Math.hypot(driveX,driveY);
+      if (!demand && this.target) {
+        driveX = this.targetX - p.x; driveY = this.targetY - p.y;
+        const distance = Math.hypot(driveX,driveY);
         if (distance <= 4.6) this.target = false;
-        demand = this.target ? clamp(distance / 26, .15, 1) : 0;
+        demand = this.target ? clamp(distance / 26) : 0;
       }
-      throttle = steer = 0;
       if (demand > 0) {
-        const heading = Math.atan2(y,x);
+        const directionLength = Math.hypot(driveX,driveY);
+        driveX /= directionLength;
+        driveY /= directionLength;
+        const heading = Math.atan2(driveY,driveX);
         const facing = Math.abs(angle(heading - p.heading));
-        if (this.reverse ? facing < 1.16 : facing > 2.02) this.reverse = !this.reverse;
+        if (this.reverse ? facing < 1.16 : facing > 1.65) this.reverse = !this.reverse;
         const error = angle(heading - p.heading + (this.reverse ? Math.PI : 0));
         steer = clamp(error * 3.08, -1, 1);
-        throttle = (this.reverse ? -1 : 1) * Math.min(1,demand) * clamp(1 - Math.abs(error) * 1.12);
+      } else {
+        driveX = driveY = 0;
+        steer = 0;
       }
+      throttle = this.reverse ? -demand : demand;
       this.throttle = throttle; this.steer = steer;
     }
 
-    const travelHeading = throttle < 0 ? p.heading + Math.PI : p.heading;
+    const travelHeading = !this.demo && demand > 0 ? Math.atan2(driveY,driveX) : throttle < 0 ? p.heading + Math.PI : p.heading;
     const grade = (this.world.groundElevation(p.x + Math.cos(travelHeading) * 11,
       p.y + Math.sin(travelHeading) * 11) - h) / 11;
     const uphill = 1 - clamp(grade * .91, 0, .54);
     const speed = throttle * (water ? Math.max(8, 21.5 - this.submerged * 1.30) : this.surface === MUD ? 23.5 : 32) *
       (throttle < 0 ? .66 : 1) * uphill;
-    const braking = Math.sign(speed) !== Math.sign(this.velocity) || Math.abs(speed) < Math.abs(this.velocity);
-    const acceleration = braking ? (this.demo ? 35 : 48) : 23;
     const oldVelocity = this.velocity;
-    this.velocity = approach(this.velocity, speed, STEP * acceleration * grip);
-    this.yawRate = approach(this.yawRate, steer * ((this.demo ? 1.42 : 1.77) - Math.abs(this.velocity) * .014) * grip, STEP * 4.2 * grip);
-    const wantedTurn = this.yawRate * STEP, wantHeading = p.heading + wantedTurn * .5;
-    const dx = Math.cos(wantHeading) * this.velocity * STEP, dy = Math.sin(wantHeading) * this.velocity * STEP;
+    if (!this.demo) {
+      const desiredSpeed = demand * (water ? Math.max(8, 21.5 - this.submerged * 1.30) : this.surface === MUD ? 23.5 : 32) *
+        (this.reverse ? .66 : 1) * uphill;
+      const wantedVX = driveX * desiredSpeed, wantedVY = driveY * desiredSpeed;
+      const vx = wantedVX - this.moveVX, vy = wantedVY - this.moveVY;
+      const difference = Math.hypot(vx,vy);
+      const accelerating = demand > 0 && wantedVX * this.moveVX + wantedVY * this.moveVY < desiredSpeed * desiredSpeed * .985;
+      const traction = STEP * (accelerating ? 105 : 190) * grip;
+      if (difference > traction) { this.moveVX += vx / difference * traction; this.moveVY += vy / difference * traction; }
+      else { this.moveVX = wantedVX; this.moveVY = wantedVY; }
+      const facing = Math.atan2(driveY || Math.sin(p.heading), driveX || Math.cos(p.heading));
+      const error = demand > 0 ? angle(facing - p.heading + (this.reverse ? Math.PI : 0)) : 0;
+      const yawTarget = clamp(error * 3.2, -2.1, 2.1);
+      this.yawRate = approach(this.yawRate, yawTarget, STEP * (demand > 0 ? 20 : 24) * grip);
+      this.velocity = Math.hypot(this.moveVX,this.moveVY) * (this.reverse ? -1 : 1);
+    } else {
+      const braking = Math.sign(speed) !== Math.sign(this.velocity) || Math.abs(speed) < Math.abs(this.velocity);
+      const acceleration = braking ? 35 : 23;
+      this.velocity = approach(this.velocity, speed, STEP * acceleration * grip);
+      this.moveVX = Math.cos(p.heading) * this.velocity;
+      this.moveVY = Math.sin(p.heading) * this.velocity;
+      this.yawRate = approach(this.yawRate, steer * (1.42 - Math.abs(this.velocity) * .014) * grip, STEP * 4.2 * grip);
+    }
+    const wantedTurn = this.yawRate * STEP;
+    const dx = this.moveVX * STEP, dy = this.moveVY * STEP;
     const clear = this.collision.move(p,dx,dy,wantedTurn);
     const delta = p.heading - old.heading, mid = old.heading + delta * .5;
     const moved = (p.x - old.x) * Math.cos(mid) + (p.y - old.y) * Math.sin(mid);
     if (!clear) {
       this.blocked++;
-      this.velocity = moved / STEP;
       this.yawRate = delta / STEP;
     }
+    this.moveVX = (p.x - old.x) / STEP;
+    this.moveVY = (p.y - old.y) / STEP;
+    this.velocity = this.demo ? moved / STEP : Math.hypot(this.moveVX,this.moveVY) * (this.reverse ? -1 : 1);
+    const speedLoss = Math.abs(oldVelocity) - Math.abs(this.velocity);
+    this.brake = !this.demo && speedLoss > .35 && Math.abs(oldVelocity) > 1.5 ? clamp(speedLoss / 5) : 0;
 
     const c = Math.cos(p.heading), s = Math.sin(p.heading);
     this.collision.sample(p,this.support);
@@ -501,7 +544,8 @@ export class Simulation {
       }
     }
 
-    const left = moved + delta * TRACK_GAUGE / 2, right = moved - delta * TRACK_GAUGE / 2;
+    const trackTravel = this.demo ? moved : this.velocity * STEP;
+    const left = trackTravel + delta * TRACK_GAUGE / 2, right = trackTravel - delta * TRACK_GAUGE / 2;
     p.left += left;
     p.right += right;
     this.trackDistances[0] += Math.abs(left);

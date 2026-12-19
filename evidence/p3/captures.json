@@ -1,0 +1,349 @@
+{
+  "browser": "159.0.8154.107",
+  "viewport": "1280 × 720",
+  "logicalResolution": "640 × 360",
+  "seed": 1,
+  "captures": [
+    {
+      "backend": "ply2d",
+      "name": "idle-000",
+      "status": "ply2d · CPU raster",
+      "tick": 0,
+      "camera": {
+        "x": 868,
+        "y": 836,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0
+    },
+    {
+      "backend": "ply2d",
+      "name": "idle-030",
+      "status": "ply2d · CPU raster",
+      "tick": 1800,
+      "camera": {
+        "x": 868,
+        "y": 836,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "tank": [
+        837,
+        874,
+        -0.13
+      ],
+      "particles": 3,
+      "explosions": 0
+    },
+    {
+      "backend": "ply2d",
+      "name": "ford",
+      "status": "ply2d · CPU raster",
+      "tick": 900,
+      "camera": {
+        "x": 1093.4728711721607,
+        "y": 797.8775229157782,
+        "zoom": 1.1,
+        "follow": false
+      },
+      "lighting": 0,
+      "tank": [
+        1068.4728711721607,
+        835.8775229157782,
+        -1.3186687592849293
+      ],
+      "surface": 3,
+      "blocked": 0
+    },
+    {
+      "backend": "ply2d",
+      "name": "ridge",
+      "status": "ply2d · CPU raster",
+      "tick": 780,
+      "camera": {
+        "x": 797,
+        "y": 689,
+        "zoom": 1.08,
+        "follow": false
+      },
+      "lighting": 0,
+      "tank": [
+        792.6671264515213,
+        734.8394040416262,
+        76.16882311331752
+      ],
+      "surface": 5,
+      "blocked": 0
+    },
+    {
+      "backend": "ply2d",
+      "name": "turret-early",
+      "status": "ply2d · CPU raster",
+      "tick": 2163,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "turret": 0.582666666875941,
+      "tank": [
+        837,
+        874,
+        12.39635328929665
+      ],
+      "fired": 0,
+      "fragments": 0,
+      "requestedTime": 36.05
+    },
+    {
+      "backend": "ply2d",
+      "name": "turret-late",
+      "status": "ply2d · CPU raster",
+      "tick": 2205,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "turret": 0.8836666666720815,
+      "tank": [
+        837,
+        874,
+        12.39635328929665
+      ],
+      "fired": 0,
+      "fragments": 0,
+      "requestedTime": 36.75
+    },
+    {
+      "backend": "ply2d",
+      "name": "dusk-impact",
+      "status": "ply2d · CPU raster",
+      "tick": 2580,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "turret": 0.5777333870504548,
+      "tank": [
+        874.7,
+        829.6,
+        11.32597338320766
+      ],
+      "fired": 1,
+      "fragments": 57,
+      "requestedTime": 43
+    },
+    {
+      "backend": "ply2d",
+      "name": "night-impact",
+      "status": "ply2d · CPU raster",
+      "tick": 2891,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 2,
+      "turret": 0.4335250495755468,
+      "tank": [
+        885,
+        841,
+        11.549528641599954
+      ],
+      "fired": 2,
+      "fragments": 236,
+      "requestedTime": 48.19
+    },
+    {
+      "backend": "webgpu",
+      "name": "idle-000",
+      "status": "google swiftshader · WebGPU",
+      "tick": 0,
+      "camera": {
+        "x": 868,
+        "y": 836,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0
+    },
+    {
+      "backend": "webgpu",
+      "name": "idle-030",
+      "status": "google swiftshader · WebGPU",
+      "tick": 1800,
+      "camera": {
+        "x": 868,
+        "y": 836,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "tank": [
+        837,
+        874,
+        -0.13
+      ],
+      "particles": 3,
+      "explosions": 0
+    },
+    {
+      "backend": "webgpu",
+      "name": "ford",
+      "status": "google swiftshader · WebGPU",
+      "tick": 900,
+      "camera": {
+        "x": 1093.4728711721607,
+        "y": 797.8775229157782,
+        "zoom": 1.1,
+        "follow": false
+      },
+      "lighting": 0,
+      "tank": [
+        1068.4728711721607,
+        835.8775229157782,
+        -1.3186687592849293
+      ],
+      "surface": 3,
+      "blocked": 0
+    },
+    {
+      "backend": "webgpu",
+      "name": "ridge",
+      "status": "google swiftshader · WebGPU",
+      "tick": 780,
+      "camera": {
+        "x": 797,
+        "y": 689,
+        "zoom": 1.08,
+        "follow": false
+      },
+      "lighting": 0,
+      "tank": [
+        792.6671264515213,
+        734.8394040416262,
+        76.16882311331752
+      ],
+      "surface": 5,
+      "blocked": 0
+    },
+    {
+      "backend": "webgpu",
+      "name": "turret-early",
+      "status": "google swiftshader · WebGPU",
+      "tick": 2163,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "turret": 0.582666666875941,
+      "tank": [
+        837,
+        874,
+        12.39635328929665
+      ],
+      "fired": 0,
+      "fragments": 0,
+      "requestedTime": 36.05
+    },
+    {
+      "backend": "webgpu",
+      "name": "turret-late",
+      "status": "google swiftshader · WebGPU",
+      "tick": 2205,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "turret": 0.8836666666720815,
+      "tank": [
+        837,
+        874,
+        12.39635328929665
+      ],
+      "fired": 0,
+      "fragments": 0,
+      "requestedTime": 36.75
+    },
+    {
+      "backend": "webgpu",
+      "name": "dusk-impact",
+      "status": "google swiftshader · WebGPU",
+      "tick": 2580,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 0,
+      "turret": 0.5777333870504548,
+      "tank": [
+        874.7,
+        829.6,
+        11.32597338320766
+      ],
+      "fired": 1,
+      "fragments": 57,
+      "requestedTime": 43
+    },
+    {
+      "backend": "webgpu",
+      "name": "night-impact",
+      "status": "google swiftshader · WebGPU",
+      "tick": 2891,
+      "camera": {
+        "x": 868,
+        "y": 859,
+        "zoom": 1,
+        "follow": false
+      },
+      "lighting": 2,
+      "turret": 0.4335250495755468,
+      "tank": [
+        885,
+        841,
+        11.549528641599954
+      ],
+      "fired": 2,
+      "fragments": 236,
+      "requestedTime": 48.19
+    }
+  ],
+  "videos": [
+    {
+      "backend": "ply2d",
+      "status": "ply2d · CPU raster",
+      "startTick": 9,
+      "endTick": 1811,
+      "wallSeconds": 30.05810000000149,
+      "path": "evidence/p3/idle-ply2d-30s.webm"
+    },
+    {
+      "backend": "webgpu",
+      "status": "google swiftshader · WebGPU",
+      "startTick": 0,
+      "endTick": 1800,
+      "wallSeconds": 26.797,
+      "sourceFrames": 901,
+      "path": "evidence/p3/idle-webgpu-30s.webm"
+    }
+  ]
+}
