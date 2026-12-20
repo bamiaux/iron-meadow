@@ -70,6 +70,7 @@ export class Renderer {
   ox = 0;
   oy = 0;
   wetCount = 0;
+  private honamiTiltShading = true;
   viewL = 0;
   viewR = 0;
   viewT = 0;
@@ -105,6 +106,7 @@ export class Renderer {
   }
 
   preferCannonPlane(enabled: boolean) { this.cannonCtx.planeHysteresis = enabled ? .26 : 0; }
+  setHonamiTiltShading(enabled: boolean) { this.honamiTiltShading = enabled; }
 
   cycleResolution() { this.setResolution((this.resolution + 1) % RESOLUTIONS.length); }
 
@@ -810,9 +812,12 @@ export class Renderer {
         const sample = clamp(baseX | 0, 0, width - 1) + clamp(baseY | 0, 0, height - 1) * width;
         const baseLight = lightIndex[sample];
         const src = blades[i + 4] | 0;
-        let rootColor = colors[Math.max(0, src - 2) * 64 + clamp(baseLight - 5, 0, 63)];
-        let middleColor = colors[src * 64 + clamp(baseLight - 2, 0, 63)];
-        const tiltLight = Math.round(clamp((bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h), -.8, .8) * 6);
+        const tilt = (bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h);
+        const tiltLight = Math.round(clamp(windGrid && !this.honamiTiltShading ? 0 : tilt, -.8, .8) * 6);
+        const rootLight = clamp(baseLight - 5 - (windGrid && this.honamiTiltShading ? Math.max(0,-tilt) * 4.5 : 0), 0, 63);
+        const middleLight = clamp(baseLight - 2 + (windGrid && this.honamiTiltShading ? Math.max(0,tilt) * 2.4 : 0), 0, 63);
+        let rootColor = colors[Math.max(0, src - 2) * 64 + rootLight];
+        let middleColor = colors[src * 64 + middleLight];
         const tipLight = clamp(baseLight + tiltLight + (lit && this.beam[sample] > 5 ? 7 : 4), 0, 63);
         let tipColor = colors[clamp(src + (seed > 1560 ? 2 : 1), 0, 9) * 64 + tipLight];
         const bounceLight = this.flash[sample];

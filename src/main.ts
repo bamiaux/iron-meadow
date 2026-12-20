@@ -496,6 +496,10 @@ async function start() {
         residualAt(x: number, y: number) { return windGrid?.residualAt(x, y) ?? null; },
         windDiagnostics() { return windGrid?.diagnostics() ?? null; },
         tuftAt(x: number, y: number) { return tuftResponse?.responseAt(x, y) ?? null; },
+        setTiltShading(enabled: boolean) {
+          if (!paused || !honamiScene || !(renderer instanceof Renderer)) throw new Error('Tilt shading comparison requires the paused CPU Honami fixture');
+          renderer.setHonamiTiltShading(enabled); render(1);
+        },
       } : null,
       async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
         if (renderer instanceof WebGpuRenderer) {
