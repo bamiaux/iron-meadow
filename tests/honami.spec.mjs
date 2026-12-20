@@ -39,6 +39,15 @@ test('Honami is a frozen CPU fixture with deterministic wind, wakes and optional
   expect(replays.hashB).toBe(replays.hashA);
   expect(replays.state.tick).toBe(0);
 
+  const benchmark = await page.evaluate(() => window.ironMeadow.honami.benchmark(22, 1, 60));
+  expect(benchmark.frames).toBe(60);
+  expect(benchmark.endTick - benchmark.startTick).toBe(60);
+  expect(benchmark.frameMs.every(Number.isFinite)).toBe(true);
+  expect(benchmark.renderMs.every(Number.isFinite)).toBe(true);
+  expect(benchmark.vegetationMs.every(Number.isFinite)).toBe(true);
+  expect(benchmark.finite).toBe(true);
+  expect(benchmark.simulationTick).toBe(0);
+
   const grid = await page.evaluate(() => {
     const h = window.ironMeadow.honami;
     const left = h.probeDiagonal(31.999,77.25), right = h.probeDiagonal(32.001,77.25);

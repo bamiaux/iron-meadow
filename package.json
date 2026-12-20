@@ -12,6 +12,7 @@
     "evidence:p1": "node tests/capture-p1.mjs",
     "evidence:p2": "node tests/capture-p2.mjs",
     "evidence:p3": "node tests/capture-p3.mjs",
+    "measure:honami": "node tests/measure-honami.mjs",
     "compare:controls": "node tests/compare-controls.mjs",
     "compare:cannon": "node tests/compare-cannon.mjs"
   },

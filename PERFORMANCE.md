@@ -1,5 +1,16 @@
 # Performance and visual validation
 
+## Honami CPU meadow
+
+Honami measurements use Chrome 158.0.8127.88 on Linux 6.18.68 with an AMD Ryzen 5 9600X, a 640 × 360 CSS viewport, and a 640 × 360 `ply2d` backbuffer. The browser device scale factor was 2; the renderer remained at its fixed logical 640 × 360 output. Both paths use seed 9720, camera `(530, 1400, 1)`, and a 60 Hz visual clock. Each value pools three repeated fixed-clock runs after a one-second warm-up.
+
+| Phase | Original-wind frame P50 / P95 | Honami frame P50 / P95 | Original vegetation P50 / P95 | Honami vegetation P50 / P95 |
+| --- | ---: | ---: | ---: | ---: |
+| Rotor hover, 22–27 s | 5.1 / 5.2 ms | 6.8 / 6.9 ms | 3.3 / 3.5 ms | 4.1 / 4.2 ms |
+| Departure, 28–35 s | 5.1 / 5.2 ms | 6.7 / 6.9 ms | 3.4 / 3.5 ms | 4.1 / 4.2 ms |
+
+The Honami CPU render pass measured 5.9 / 6.0 ms P50 / P95 in both phases, against 5.1 / 5.2 ms for the original-wind control. The samples cover 900 hover frames and 1,260 departure frames per path, count 32,142 grass blades, and keep gameplay simulation tick at zero. Wind residuals remained finite in every sample. These synchronous samples include one wind and tuft update plus one CPU render per fixed step; they are not compositor-scheduled frame intervals, so they do not establish an on-screen FPS result. Reproduce with `npm run measure:honami` while the Vite server runs. Raw measurements are in [evidence/honami/measurements.json](evidence/honami/measurements.json).
+
 ## P3 WebGPU and driving
 
 Measurements use Chromium 159.0.8154.107 on an AMD Ryzen 9 3900X, with a 1280 × 720 browser viewport and 640 × 360 logical output. The WebGPU measurements use the clearly identified SwiftShader software adapter. P50/P95/P99 are rolling browser frame intervals; CPU render time measures command submission and does not include GPU execution.

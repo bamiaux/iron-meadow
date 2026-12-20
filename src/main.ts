@@ -487,6 +487,39 @@ async function start() {
           render(1);
           return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick };
         },
+        benchmark(startSeconds: number, durationSeconds: number, framesPerSecond = 60) {
+          if (!paused) throw new Error('Benchmarking Honami requires paused inspection mode');
+          const rate = clamp(framesPerSecond, 1, 240);
+          const start = clamp(startSeconds, 0, 45);
+          const duration = clamp(durationSeconds, 0, 45 - start);
+          const count = Math.round(duration * rate);
+          const frame = 1 / rate;
+          visualClock.reset(); resetHonamiHistory();
+          visualClock.advanceTo(start, stepHonami, resetHonamiHistory);
+          const frameMs: number[] = [], renderMs: number[] = [], vegetationMs: number[] = [];
+          for (let i = 0; i < count; i++) {
+            const mark = performance.now();
+            visualClock.frame(frame, stepHonami);
+            render(1);
+            frameMs.push(performance.now() - mark);
+            renderMs.push(renderer.metrics.render);
+            vegetationMs.push(renderer.metrics.vegetation);
+          }
+          const stats = (values: number[]) => {
+            const ordered = values.slice().sort((a, b) => a - b);
+            const percentile = (q: number) => ordered.length ? ordered[Math.ceil(ordered.length * q) - 1] : 0;
+            return { p50: percentile(.5), p95: percentile(.95), p99: percentile(.99), mean: values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0 };
+          };
+          const field = windGrid?.diagnostics();
+          return {
+            seed: 9720, control: originalWindControl, camera: { ...camera },
+            startTick: Math.round(start * 60), endTick: visualClock.tick, frames: count,
+            seconds: visualClock.seconds - start, frame: stats(frameMs), render: stats(renderMs), vegetation: stats(vegetationMs),
+            grass: renderer.metrics.grass, activeTufts: tuftResponse?.count ?? 0,
+            maxResidual: field?.max ?? null, finite: field?.finite ?? true,
+            simulationTick: sim.tick, frameMs, renderMs, vegetationMs,
+          };
+        },
         state() { return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick, camera: { ...camera } }; },
         sampleWind(x: number, y: number) { return windGrid?.sampleAt(x, y) ?? null; },
         probeDiagonal(x: number, y: number) {
