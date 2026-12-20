@@ -794,7 +794,15 @@ export class Renderer {
             }
           }
         }
-        const heightZ = h * squash;
+        if (windGrid) {
+          const lateral = Math.hypot(bendX, bendY), limit = h * .82;
+          if (lateral > limit) { const scaleBend = limit / lateral; bendX *= scaleBend; bendY *= scaleBend; }
+        }
+        let heightZ = h * squash;
+        if (windGrid) {
+          const ratio = Math.hypot(bendX, bendY) / Math.max(3, h);
+          heightZ *= Math.sqrt(Math.max(.52, 1 - ratio * ratio * .82));
+        }
         const tipX = baseX + bendX * scale, tipY = baseY + (bendY * view.squash - heightZ * view.lift) * scale;
         const tipD = ((y + bendY) * view.depthY + (z + heightZ) * view.depthZ) * scale;
         const rootD = (y * view.depthY + z * view.depthZ) * scale;
@@ -818,7 +826,11 @@ export class Renderer {
         let xx = baseX, yy = baseY, d = rootD + .13;
         count++;
         for (let j = 0; j <= line; j++, xx += dx, yy += dy, d += dd) {
-          const sx = (xx - (j > 0 && j < line ? bend : 0)) | 0, sy = yy | 0;
+          const t = j / line;
+          const curve = windGrid && h >= 5 ? .30 * t + .70 * t * t : t;
+          const px = windGrid ? baseX + (tipX - baseX) * curve : xx - (j > 0 && j < line ? bend : 0);
+          const py = windGrid ? baseY + (tipY - baseY) * curve : yy;
+          const sx = px | 0, sy = py | 0;
           if (sx < 0 || sx >= width || sy < 0 || sy >= height) continue;
           const pixel = sy * width + sx;
           if (d > zBuf[pixel]) {
