@@ -7,6 +7,8 @@ import { WebGpuRenderer } from './webgpu-renderer';
 import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
+import { VisualClock } from './visual-clock';
+import { HonamiMotes, rotorConfig, TuftResponse, WindGrid } from './honami';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const plyCanvas = byId<HTMLCanvasElement>('world');
@@ -15,6 +17,10 @@ let canvas = plyCanvas;
 const params = new URLSearchParams(location.search);
 const demoParam = params.get('demo');
 const demoMode = demoParam === 'destruction' || demoParam === 'verticality' || demoParam === 'polish' || demoParam === 'idle' ? demoParam : demoParam === '1' ? 'drive' : false;
+const honamiScene = params.get('scene') === 'honami';
+const grassDensityParam = params.get('grass');
+const honamiGrassDensity = grassDensityParam === null ? .25 :
+  Number.isFinite(Number(grassDensityParam)) ? clamp(Number(grassDensityParam), .0625, 1) : .25;
 const inspect = params.get('inspect') === '1';
 const paused = inspect && params.get('paused') === '1';
 
@@ -46,9 +52,17 @@ requestAnimationFrame(() => requestAnimationFrame(start));
 async function start() {
   const world = new World();
   const sim = new Simulation(world);
+  const visualClock = honamiScene ? new VisualClock() : null;
+  const originalWindControl = honamiScene && params.get('control') === 'wind';
+  const windGrid = honamiScene && !originalWindControl ? new WindGrid(9720) : null;
+  const tuftResponse = windGrid ? new TuftResponse(9720) : null;
+  let motes: HonamiMotes | null = null;
+  let motesEnabled = Boolean(windGrid) && params.get('motes') === '1';
+  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.reset(); tuftResponse?.reset(); motes?.reset(); };
   const plyRenderer = new Renderer(plyCanvas, world);
+  plyRenderer.setHonamiGrassDensity(honamiGrassDensity);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
-  const requestedRenderer = params.get('renderer') === 'webgpu';
+  const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
   let ready = false;
   const fallback = (reason: string) => {
     if (!(renderer instanceof WebGpuRenderer)) return;
@@ -69,6 +83,10 @@ async function start() {
     rendererStatus.textContent = 'ply2d · CPU raster';
   }
   rendererStatus.hidden = false;
+  if (honamiScene) {
+    hud.hidden = true;
+    reticle.hidden = true;
+  }
   sim.demo = demoMode;
   demoLabel.hidden = !demoMode;
   const camera: Camera = { x: START_X + 31, y: START_Y - 38, zoom: 1, follow: true };
@@ -76,6 +94,18 @@ async function start() {
   const fixedRidgeCamera = { x: 797, y: 689, zoom: 1.08, follow: false };
   if (demoMode === 'verticality') Object.assign(camera, fixedRidgeCamera);
   if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
+  if (honamiScene) Object.assign(camera, { x: 530, y: 1400, zoom: 1, follow: false });
+  if (windGrid) motes = new HonamiMotes(9720, camera.x, camera.y,
+    plyRenderer.width * .5 * plyRenderer.invScale, plyRenderer.height * .5 * plyRenderer.invScale / world.projection.squash);
+  const stepHonami = (dt: number, tick: number) => {
+    windGrid?.advance(dt, (tick + 1) * dt);
+    if (windGrid && tuftResponse) {
+      const rx = plyRenderer.width * .5 * plyRenderer.invScale + 64;
+      const ry = plyRenderer.height * .5 * plyRenderer.invScale / world.projection.squash + 96;
+      tuftResponse.update(windGrid, camera.x - rx, camera.y - ry, camera.x + rx, camera.y + ry, dt, (tick + 1) * dt);
+    }
+    if (windGrid && motes) motes.update(windGrid, dt);
+  };
   const keys = new Set<string>();
   const aim = new Float64Array(3);
   let bounds = canvas.getBoundingClientRect();
@@ -112,9 +142,12 @@ async function start() {
 
   const reset = () => {
     sim.reset();
+    visualClock?.reset();
+    resetHonamiHistory();
     canvas.style.cursor = '';
     sim.demo = demoMode;
-    Object.assign(camera, demoMode === 'verticality' ? fixedRidgeCamera : initialCamera);
+    Object.assign(camera, honamiScene ? { x: 530, y: 1400, zoom: 1, follow: false } :
+      demoMode === 'verticality' ? fixedRidgeCamera : initialCamera);
     if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
     zoomTarget = camera.zoom;
     mapRevision = -1;
@@ -219,7 +252,18 @@ async function start() {
   }
 
   function render(alpha: number) {
-    renderer.render(sim, sim.interpolate(alpha), camera, phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha);
+    renderer.render(sim, sim.interpolate(alpha), camera,
+      honamiScene ? visualClock!.seconds : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene,
+      windGrid ?? undefined, tuftResponse ?? undefined, motesEnabled ? motes ?? undefined : undefined);
+  }
+
+  let lastHonamiFrame = 0;
+  function honamiLoop(now: number) {
+    const elapsed = lastHonamiFrame ? Math.min((now - lastHonamiFrame) / 1000, .25) : 1 / 60;
+    lastHonamiFrame = now;
+    visualClock!.frame(elapsed, stepHonami);
+    render(1);
+    if (visualClock!.tick < 45 * 60) requestAnimationFrame(honamiLoop);
   }
 
   function step() {
@@ -257,6 +301,7 @@ async function start() {
 
   const driving = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyZ', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   addEventListener('keydown', e => {
+    if (honamiScene) { e.preventDefault(); return; }
     if ((e.target as HTMLElement).tagName === 'INPUT' && !e.code.startsWith('F') && e.code !== 'Escape') return;
     if (driving.includes(e.code)) {
       keys.add(e.code); e.preventDefault();
@@ -286,12 +331,12 @@ async function start() {
     if (paused) { render(1); renderHUD(0); }
   });
 
-  addEventListener('keyup', e => keys.delete(e.code));
+  addEventListener('keyup', e => { if (!honamiScene) keys.delete(e.code); });
   addEventListener('blur', () => { keys.clear(); dragging = false; field.classList.remove('panning'); });
   const bindCanvas = (target: HTMLCanvasElement) => {
     target.addEventListener('contextmenu', e => { if (target === canvas) e.preventDefault(); });
     target.addEventListener('pointermove', e => {
-    if (target !== canvas) return;
+    if (honamiScene || target !== canvas) return;
     mouseX = e.clientX; mouseY = e.clientY; pointer = true;
     if (dragging) {
       camera.x -= (e.clientX - dragX) * canvas.width / bounds.width * renderer.invScale;
@@ -308,7 +353,7 @@ async function start() {
     });
     target.addEventListener('pointerleave', () => { if (target === canvas) { pointer = false; reticle.hidden = true; } });
     target.addEventListener('pointerdown', e => {
-    if (target !== canvas) return;
+    if (honamiScene || target !== canvas) return;
     if (e.button === 1) {
       e.preventDefault(); dragging = true; camera.follow = false;
       dragX = e.clientX; dragY = e.clientY; reticle.hidden = true;
@@ -329,7 +374,7 @@ async function start() {
     target.addEventListener('pointerup', stopPan);
     target.addEventListener('lostpointercapture', stopPan);
     target.addEventListener('wheel', e => {
-      if (target !== canvas) return;
+      if (honamiScene || target !== canvas) return;
       e.preventDefault();
       zoomTarget = clamp(zoomTarget * Math.exp(-e.deltaY * .0011), .67, 1.8);
     }, { passive: false });
@@ -354,6 +399,14 @@ async function start() {
       leftTracks: sim.tracks.left, rightTracks: sim.tracks.right, wetTracks: sim.tracks.wetStamps, lighting: sim.lighting, headlights: sim.headlights,
       effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, p99, metrics: { ...renderer.metrics },
       renderer: renderer instanceof WebGpuRenderer ? renderer.rendererStatus : 'ply2d · CPU raster',
+      scene: honamiScene ? 'honami' : null, seed: honamiScene ? 9720 : null,
+      grassDensity: honamiScene ? honamiGrassDensity : null,
+      visualTick: visualClock?.tick ?? null, visualTime: visualClock?.seconds ?? null,
+      control: honamiScene ? originalWindControl : null, windSamples: windGrid?.sampleCount ?? 0,
+      activeTufts: tuftResponse?.count ?? 0,
+      motes: motesEnabled, moteCount: motesEnabled ? motes?.count ?? 0 : 0,
+      rotors: honamiScene && !originalWindControl ? rotorConfig(visualClock!.seconds) : null,
+      fixtureGround: honamiScene ? world.surface(camera.x, camera.y) : null,
       gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
       rendererMemoryBytes: renderer instanceof WebGpuRenderer ? renderer.memoryEstimateBytes : null,
       camera: { ...camera }, simTime, showcase: sim.polishIndex, rutRevision: world.rutRevision,
@@ -390,6 +443,7 @@ async function start() {
     };
     const advance = (seconds: number) => {
       if (!paused) throw new Error('Advancing requires paused inspection mode');
+      if (honamiScene) throw new Error('Gameplay is frozen in the Honami fixture; use ironMeadow.honami.seek');
       const end = clamp(Math.round(seconds * 60),sim.tick,(demoMode === 'polish' ? POLISH_DURATION + 2 : 45) * 60);
       while (sim.tick < end) step();
       render(1);
@@ -398,6 +452,7 @@ async function start() {
     };
     const replayInput = (x: number, y: number, ticks: number, heading?: number, position?: [number,number]) => {
       if (!paused) throw new Error('Input replay requires paused inspection mode');
+      if (honamiScene) throw new Error('Driving is frozen in the Honami fixture');
       if (position) {
         sim.reset(); mapRevision = -1;
         sim.pose.x = position[0]; sim.pose.y = position[1]; sim.pose.z = world.groundElevation(position[0],position[1]);
@@ -416,6 +471,87 @@ async function start() {
     };
     Object.assign(window, { ironMeadow: {
       state, advance, replayInput, clock: () => sim.tick, terrain: query,
+      honami: visualClock ? {
+        reset() { visualClock.reset(); resetHonamiHistory(); render(1); return { tick: visualClock.tick, seconds: visualClock.seconds }; },
+        seek(seconds: number) {
+          if (!paused) throw new Error('Seeking Honami requires paused inspection mode');
+          const tick = visualClock.advanceTo(clamp(seconds, 0, 45), stepHonami, resetHonamiHistory);
+          render(1);
+          return { tick, seconds: visualClock.seconds, simulationTick: sim.tick, camera: { ...camera } };
+        },
+        cadence(seconds: number, framesPerSecond: number) {
+          if (!paused) throw new Error('Replaying Honami requires paused inspection mode');
+          visualClock.reset(); resetHonamiHistory();
+          let elapsed = 0;
+          const frame = 1 / clamp(framesPerSecond, 1, 240);
+          while (elapsed + 1e-10 < seconds) {
+            const dt = Math.min(frame, seconds - elapsed);
+            visualClock.frame(dt, stepHonami);
+            elapsed += dt;
+          }
+          render(1);
+          return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick };
+        },
+        benchmark(startSeconds: number, durationSeconds: number, framesPerSecond = 60) {
+          if (!paused) throw new Error('Benchmarking Honami requires paused inspection mode');
+          const rate = clamp(framesPerSecond, 1, 240);
+          const start = clamp(startSeconds, 0, 45);
+          const duration = clamp(durationSeconds, 0, 45 - start);
+          const count = Math.round(duration * rate);
+          const frame = 1 / rate;
+          visualClock.reset(); resetHonamiHistory();
+          visualClock.advanceTo(start, stepHonami, resetHonamiHistory);
+          const frameMs: number[] = [], renderMs: number[] = [], vegetationMs: number[] = [];
+          for (let i = 0; i < count; i++) {
+            const mark = performance.now();
+            visualClock.frame(frame, stepHonami);
+            render(1);
+            frameMs.push(performance.now() - mark);
+            renderMs.push(renderer.metrics.render);
+            vegetationMs.push(renderer.metrics.vegetation);
+          }
+          const stats = (values: number[]) => {
+            const ordered = values.slice().sort((a, b) => a - b);
+            const percentile = (q: number) => ordered.length ? ordered[Math.ceil(ordered.length * q) - 1] : 0;
+            return { p50: percentile(.5), p95: percentile(.95), p99: percentile(.99), mean: values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0 };
+          };
+          const field = windGrid?.diagnostics();
+          return {
+            seed: 9720, control: originalWindControl, camera: { ...camera },
+            startTick: Math.round(start * 60), endTick: visualClock.tick, frames: count,
+            seconds: visualClock.seconds - start, frame: stats(frameMs), render: stats(renderMs), vegetation: stats(vegetationMs),
+            grass: renderer.metrics.grass, activeTufts: tuftResponse?.count ?? 0,
+            maxResidual: field?.max ?? null, finite: field?.finite ?? true,
+            simulationTick: sim.tick, frameMs, renderMs, vegetationMs,
+          };
+        },
+        state() { return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick, camera: { ...camera } }; },
+        sampleWind(x: number, y: number) { return windGrid?.sampleAt(x, y) ?? null; },
+        probeDiagonal(x: number, y: number) {
+          const field = new WindGrid(9720);
+          field.setDiagonalTestField();
+          return field.sampleAt(x, y);
+        },
+        injectTestImpulse(x: number, y: number, vx: number, vy: number, radius: number) {
+          if (!paused) throw new Error('Wind probes require paused inspection mode');
+          if (!windGrid) throw new Error('The original-wind control has no residual field');
+          visualClock.reset(); resetHonamiHistory(); windGrid.injectImpulse(x, y, vx, vy, radius); render(1);
+          return windGrid.diagnostics();
+        },
+        residualAt(x: number, y: number) { return windGrid?.residualAt(x, y) ?? null; },
+        windDiagnostics() { return windGrid?.diagnostics() ?? null; },
+        tuftAt(x: number, y: number) { return tuftResponse?.responseAt(x, y) ?? null; },
+        rotorAt(seconds: number) { return rotorConfig(clamp(seconds, 0, 45)); },
+        setTiltShading(enabled: boolean) {
+          if (!paused || !honamiScene || !(renderer instanceof Renderer)) throw new Error('Tilt shading comparison requires the paused CPU Honami fixture');
+          renderer.setHonamiTiltShading(enabled); render(1);
+        },
+        setMotes(enabled: boolean) { motesEnabled = Boolean(windGrid) && enabled; render(1); },
+        moteState() {
+          if (!motes) return null;
+          return Array.from({ length: motes.count }, (_, i) => [motes!.x[i], motes!.y[i], motes!.height[i], motes!.tone[i]]);
+        },
+      } : null,
       async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
         if (renderer instanceof WebGpuRenderer) {
           if (lastFrame) await renderer.captureCurrentTo(target);
@@ -434,6 +570,7 @@ async function start() {
       },
       turretAt(angle: number, x: number, y: number, zoom: number, preferredPlane?: boolean) {
         if (!paused) throw new Error('Turret capture requires paused inspection mode');
+        if (honamiScene) throw new Error('Vehicle controls are excluded from the Honami fixture');
         sim.pose.turret = sim.previous.turret = angle;
         if (preferredPlane !== undefined) renderer.preferCannonPlane(preferredPlane);
         Object.assign(camera,{ x,y,zoom,follow: false });
@@ -442,6 +579,7 @@ async function start() {
       canStep(x: number, y: number, tx: number, ty: number) { return world.canStep(x,y,tx,ty); },
       impact(x: number, y: number) {
         if (!paused) throw new Error('Impact requires paused inspection mode');
+        if (honamiScene) throw new Error('Terrain edits are excluded from the Honami fixture');
         sim.destruction.impact(x,y);
         render(1);
         return state();
@@ -468,5 +606,6 @@ async function start() {
   render(1);
   renderHUD(0);
   byId('loading').hidden = true;
-  if (!paused) requestAnimationFrame(loop);
+  if (honamiScene && !paused) requestAnimationFrame(honamiLoop);
+  else if (!paused) requestAnimationFrame(loop);
 }

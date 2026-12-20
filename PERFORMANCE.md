@@ -1,5 +1,20 @@
 # Performance and visual validation
 
+## Honami CPU meadow
+
+Honami measurements use Chrome 158.0.8127.88 on Linux 6.18.68 with an AMD Ryzen 5 9600X, a 640 × 360 CSS viewport, and a 640 × 360 `ply2d` backbuffer. The browser device scale factor was 2; the renderer remained at its fixed logical 640 × 360 output. Both paths use seed 9720, camera `(530, 1400, 1)`, and a 60 Hz visual clock. Each value pools three repeated fixed-clock runs after a one-second warm-up. The density sweep uses the same deterministic seed mask in treatment and control.
+
+| Grass density | Blades | Phase | Original-wind frame P50 / P95 | Honami frame P50 / P95 | Honami vegetation P50 / P95 |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 25% | 8,123 | Rotor hover, 22–27 s | 2.8 / 2.9 ms | 4.0 / 4.0 ms | 1.2 / 1.3 ms |
+| 25% | 8,123 | Departure, 28–35 s | 2.8 / 2.9 ms | 4.0 / 4.1 ms | 1.2 / 1.3 ms |
+| 37.5% | 12,153 | Rotor hover, 22–27 s | 3.3 / 3.3 ms | 4.5 / 4.6 ms | 1.7 / 1.8 ms |
+| 37.5% | 12,153 | Departure, 28–35 s | 3.3 / 3.4 ms | 4.5 / 4.6 ms | 1.7 / 1.8 ms |
+| 50% | 16,126 | Rotor hover, 22–27 s | 3.7 / 3.8 ms | 5.0 / 5.1 ms | 2.3 / 2.4 ms |
+| 50% | 16,126 | Departure, 28–35 s | 3.7 / 3.8 ms | 5.0 / 5.1 ms | 2.3 / 2.3 ms |
+
+The fixture defaults to 25% (8,123 blades); `?grass=0.375` and `?grass=0.5` expose the midpoint and previous density for device-side comparison. The normal tank scene keeps its full density. At 25%, the Honami CPU render pass measures 3.0 / 3.1 ms P50 / P95, against 2.8 / 2.9 ms for the original-wind control. The samples cover 900 hover frames and 1,260 departure frames per path at each density, and keep gameplay simulation tick at zero. Wind residuals remained finite in every Honami sample. Focused tuft probes confirm visible flattening above 0.12 during lateral travel and below 0.08 by 44 s. These synchronous samples use Chrome 158 on Linux and are not measurements from an iOS device or compositor-scheduled frame intervals. Reproduce the sweep with `IRON_GRASS_DENSITIES=0.25,0.375,0.5 npm run measure:honami` while the Vite server runs. Raw measurements are in [evidence/honami/measurements.json](evidence/honami/measurements.json).
+
 ## P3 WebGPU and driving
 
 Measurements use Chromium 159.0.8154.107 on an AMD Ryzen 9 3900X, with a 1280 × 720 browser viewport and 640 × 360 logical output. The WebGPU measurements use the clearly identified SwiftShader software adapter. P50/P95/P99 are rolling browser frame intervals; CPU render time measures command submission and does not include GPU execution.

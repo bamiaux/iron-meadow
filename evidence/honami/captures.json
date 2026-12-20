@@ -1,0 +1,266 @@
+{
+  "capturedOn": "2026-12-20T08:39:39.019Z",
+  "browser": "158.0.8127.88",
+  "viewportCss": {
+    "width": 640,
+    "height": 360
+  },
+  "deviceScaleFactor": 1,
+  "capture": "PNG screenshots at 640 x 360 with the scene HUD hidden.",
+  "seed": 9720,
+  "renderer": "ply2d CPU raster",
+  "camera": {
+    "x": 530,
+    "y": 1400,
+    "zoom": 1
+  },
+  "captures": [
+    {
+      "name": "control-23",
+      "seconds": 23,
+      "control": true,
+      "file": "control-23.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 1380,
+      "visualTime": 23,
+      "grass": 8123,
+      "sha256": "92cb07b81a4d6128a9633907fc6fc1bc9dafd6f80b770031f0b26d81a754bc91"
+    },
+    {
+      "name": "control-28",
+      "seconds": 28,
+      "control": true,
+      "file": "control-28.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 1680,
+      "visualTime": 28,
+      "grass": 8123,
+      "sha256": "0d9fc7104427310e8c15d7c8f0f2a90dd8078144796ac1f5e8d82ae562656130"
+    },
+    {
+      "name": "control-30",
+      "seconds": 30,
+      "control": true,
+      "file": "control-30.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 1800,
+      "visualTime": 30,
+      "grass": 8123,
+      "sha256": "21ada0c3f7ca878dd505e49b09e332a1afb9f7accb193d364bc664240cd78f50"
+    },
+    {
+      "name": "control-35",
+      "seconds": 35,
+      "control": true,
+      "file": "control-35.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 2100,
+      "visualTime": 35,
+      "grass": 8123,
+      "sha256": "39805ae6e15b43c00f982a0b1f4ae986d3eb0d2aa06ea4ce2d049c67214e5949"
+    },
+    {
+      "name": "control-44",
+      "seconds": 44,
+      "control": true,
+      "file": "control-44.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 2640,
+      "visualTime": 44,
+      "grass": 8123,
+      "sha256": "f8dd90903802952c24f45fe031dad50cd714924141b49b47d61383ee7b03282d"
+    },
+    {
+      "name": "honami-12",
+      "seconds": 12,
+      "file": "honami-12.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 720,
+      "visualTime": 12,
+      "grass": 8123,
+      "sha256": "a712080b2fa289fe09d0dd025fec0b3984ca505271a1b0fcab75434884878446"
+    },
+    {
+      "name": "honami-23",
+      "seconds": 23,
+      "file": "honami-23.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 1380,
+      "visualTime": 23,
+      "grass": 8123,
+      "sha256": "5749c091ce2273ef96609707a83eee9f473437e992af9d103a3b0f3c5d4d6aa1"
+    },
+    {
+      "name": "honami-28",
+      "seconds": 28,
+      "file": "honami-28.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 1680,
+      "visualTime": 28,
+      "grass": 8123,
+      "sha256": "089e1137c2da2020dae25c0e8e9c519d66b2a73f5aa74f7dbaa6a80f1876677c"
+    },
+    {
+      "name": "honami-30",
+      "seconds": 30,
+      "file": "honami-30.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 1800,
+      "visualTime": 30,
+      "grass": 8123,
+      "sha256": "52e799ad724f96d77eee8528f53d5803e44625e86f2f1a1a99f5678949222b8c"
+    },
+    {
+      "name": "honami-35",
+      "seconds": 35,
+      "file": "honami-35.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 2100,
+      "visualTime": 35,
+      "grass": 8123,
+      "sha256": "03a958966399cda039303077f3d94f954d6cd684ba96760457e98076cbdae298"
+    },
+    {
+      "name": "honami-44",
+      "seconds": 44,
+      "file": "honami-44.png",
+      "renderer": "ply2d · CPU raster",
+      "scene": "honami",
+      "seed": 9720,
+      "grassDensity": 0.25,
+      "camera": {
+        "x": 530,
+        "y": 1400,
+        "zoom": 1,
+        "follow": false
+      },
+      "width": 640,
+      "height": 360,
+      "simulationTick": 0,
+      "visualTick": 2640,
+      "visualTime": 44,
+      "grass": 8123,
+      "sha256": "fc59e38dd2a361a431d2816ed6f5b8b90971f6188ff6c1fc48209061ba172157"
+    }
+  ]
+}

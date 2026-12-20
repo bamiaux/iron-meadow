@@ -63,6 +63,8 @@ npx playwright install chromium
 npm test
 npm run build
 npm run evidence:p2
+npm run evidence:honami
+npm run measure:honami
 npm run compare:cannon
 npm run compare:controls
 just browser-tests-software
@@ -70,6 +72,25 @@ just evidence-p3
 ```
 
 Use `npm run evidence:p2 -- --frames-only` for screenshots and replay data, or `npm run evidence:p2 -- --video-only` to record the P2 showcase from the browser canvas. The capture script starts a local production preview. Set `IRON_CHROMIUM` to use an existing compatible Chromium executable. The P0 and P1 capture utilities remain available through `npm run evidence` and `npm run evidence:p1`.
+
+## Honami grass test
+
+Open the [CPU-only Honami fixture](http://127.0.0.1:5173/?renderer=ply2d&scene=honami) to watch the fixed-camera meadow. It keeps gameplay at tick zero, hides the interface and aircraft, and runs its seeded 45-second visual clock independently of the ordinary game. The default 25% density draws 8,123 blades in the matched composition; the normal tank scene keeps its full grass density. Compare the [25% default](http://127.0.0.1:5173/?renderer=ply2d&scene=honami&grass=0.25), [37.5% midpoint](http://127.0.0.1:5173/?renderer=ply2d&scene=honami&grass=0.375), and [50%](http://127.0.0.1:5173/?renderer=ply2d&scene=honami&grass=0.5) candidates on the target device. The mask and captured seeds stay deterministic. Use `npm run evidence:honami` and `npm run measure:honami` with the Vite server running to regenerate the stills and CPU measurements; set `IRON_GRASS_DENSITIES=0.25,0.375,0.5` for the density comparison.
+
+| Review | Evidence |
+| --- | --- |
+| Matched original-wind control and Honami | 23 s: [control](evidence/honami/control-23.png) · [Honami](evidence/honami/honami-23.png); 28 s: [control](evidence/honami/control-28.png) · [Honami](evidence/honami/honami-28.png); 30 s: [control](evidence/honami/control-30.png) · [Honami](evidence/honami/honami-30.png); 35 s: [control](evidence/honami/control-35.png) · [Honami](evidence/honami/honami-35.png); 44 s: [control](evidence/honami/control-44.png) · [Honami](evidence/honami/honami-44.png) |
+| Grass-only timeline | [12 s](evidence/honami/honami-12.png) · [23 s](evidence/honami/honami-23.png) · [28 s](evidence/honami/honami-28.png) · [30 s](evidence/honami/honami-30.png) · [35 s](evidence/honami/honami-35.png) · [44 s](evidence/honami/honami-44.png) |
+| Matched sample metadata | [Capture hashes and camera](evidence/honami/captures.json) |
+| CPU measurements | [Raw samples](evidence/honami/measurements.json) · [Method and summary](PERFORMANCE.md#honami-cpu-meadow) |
+
+| Grass-only judgment at 1× | Result | Evidence |
+| --- | --- | --- |
+| Locate the invisible pair | **Pass, approximate** | Two separate radial clumps appear together by 30 s; their exact centers are weak in a single still. |
+| Follow travel direction | **Pass** | The flattened patches and wake move right between 28 s and 35 s. |
+| Tell when it leaves | **Pass** | Injection is zero at 35 s; residual motion fades toward the matched control by 44 s. |
+
+Please review the matched timeline above for human legibility, especially whether the two footprints locate the pair reliably at gameplay zoom.
 
 ## P3 WebGPU evidence
 

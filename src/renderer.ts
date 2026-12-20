@@ -4,6 +4,7 @@ import { Lighting } from './lighting';
 import { ImpactPainter, emissiveBounce } from './impact-art';
 import { SHOT_STRIDE } from './destruction';
 import type { Destruction } from './destruction';
+import type { HonamiMotes, TuftResponse, WindGrid } from './honami';
 import { windX } from './vegetation';
 import type { SurfaceSample } from './surface-sample';
 import { clamp, mix, rgba, sine, SQUASH, TAU } from './math';
@@ -27,6 +28,9 @@ const viewMatrix = (): Mat3 => [1, 0, 0, 0, 1, 0, 0, 0, 1];
 export class Renderer {
   readonly lighting = new Lighting();
   private readonly bladeMotion = new Float32Array(3);
+  private readonly windCorners = new Float32Array(8);
+  private readonly tuftMotion = new Float32Array(3);
+  private honamiGrassDensity = 1;
   readonly models = vehicleModels();
   scenery = sceneryModels();
   readonly impacts = new ImpactPainter(this);
@@ -67,6 +71,7 @@ export class Renderer {
   ox = 0;
   oy = 0;
   wetCount = 0;
+  private honamiTiltShading = true;
   viewL = 0;
   viewR = 0;
   viewT = 0;
@@ -102,6 +107,8 @@ export class Renderer {
   }
 
   preferCannonPlane(enabled: boolean) { this.cannonCtx.planeHysteresis = enabled ? .26 : 0; }
+  setHonamiTiltShading(enabled: boolean) { this.honamiTiltShading = enabled; }
+  setHonamiGrassDensity(density: number) { this.honamiGrassDensity = clamp(density, .0625, 1); }
 
   cycleResolution() { this.setResolution((this.resolution + 1) % RESOLUTIONS.length); }
 
@@ -150,7 +157,8 @@ export class Renderer {
     if (out.length > 2) out[2] = this.world.atlasHeight[i] / 256;
   }
 
-  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1) {
+  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1, grassOnly = false,
+    windGrid?: WindGrid, tuftResponse?: TuftResponse, motes?: HonamiMotes) {
     const metrics = this.metrics, total = performance.now(), view = this.world.projection;
     this.scale = PIXEL_SCALE * this.width / 640 * camera.zoom;
     this.invScale = 1 / this.scale;
@@ -169,30 +177,32 @@ export class Renderer {
     this.lighting.update(sim.lighting);
     this.lighting.headlights = sim.headlights;
     this.lighting.normalScale = this.invScale;
-    this.prepareLight(p, sim, time);
+    this.prepareLight(p, sim, time, !grassOnly);
     this.transientLighting(sim.destruction, p);
     metrics.lighting = performance.now() - mark;
 
     mark = performance.now();
     this.terrain(sim);
     metrics.terrain = performance.now() - mark;
-    mark = performance.now();
-    this.drawWater(sim, p, time);
-    metrics.water = performance.now() - mark;
+    if (!grassOnly) {
+      mark = performance.now();
+      this.drawWater(sim, p, time);
+      metrics.water = performance.now() - mark;
+      this.drawScenery(sim.destruction,time);
+      mark = performance.now();
+      this.drawVehicle(p, sim, time);
+      metrics.vehicle = performance.now() - mark;
+    }
 
-    this.drawScenery(sim.destruction,time);
     mark = performance.now();
-    this.drawVehicle(p, sim, time);
-    metrics.vehicle = performance.now() - mark;
-
-    mark = performance.now();
-    this.drawGrass(sim, time);
+    this.drawGrass(sim, time, windGrid, tuftResponse, grassOnly);
     metrics.vegetation = performance.now() - mark;
     mark = performance.now();
-    if (sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
-    this.impacts.draw(sim.destruction, alpha, this.lighting.night);
+    if (grassOnly && motes) this.drawHonamiMotes(motes);
+    if (!grassOnly && sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
+    if (!grassOnly) this.impacts.draw(sim.destruction, alpha, this.lighting.night);
     metrics.effects = performance.now() - mark;
-    if (sim.target) this.drawTarget(sim.targetX, sim.targetY, time);
+    if (!grassOnly && sim.target) this.drawTarget(sim.targetX, sim.targetY, time);
     this.ctx.putImageData(this.image, 0, 0);
     metrics.render = performance.now() - total;
   }
@@ -215,7 +225,7 @@ export class Renderer {
     }
   }
 
-  private prepareLight(p: Pose, sim: Simulation, time: number) {
+  private prepareLight(p: Pose, sim: Simulation, time: number, castActors = true) {
     this.shadow.fill(0); this.beam.fill(0);
     this.contactShadow.fill(0); this.hullOcclusion.fill(0);
     const { width, height, scale, invScale, ox, oy, lighting } = this;
@@ -234,7 +244,7 @@ export class Renderer {
     this.shadeLand();
     const shx = lighting.sx, shy = lighting.sy, shade = lighting.shadow;
     const margin = 180;
-    for (const prop of this.world.props) {
+    if (castActors) for (const prop of this.world.props) {
       const { x, y, z, kind } = prop;
       const broken = prop.crushed > 0 || prop.damage >= .88;
       if (broken && kind === 2) continue;
@@ -256,9 +266,11 @@ export class Renderer {
           scale * (3 + j * .56) * size, scale * (2 + j * .48) * size, 12 * shade);
       }
     }
-    const c = Math.cos(p.heading), s = Math.sin(p.heading);
-    this.projectVehicleShadow(p, c, s, sim, time);
-    if (sim.headlights) this.projectHeadlights(p, c, s);
+    if (castActors) {
+      const c = Math.cos(p.heading), s = Math.sin(p.heading);
+      this.projectVehicleShadow(p, c, s, sim, time);
+      if (sim.headlights) this.projectHeadlights(p, c, s);
+    }
   }
 
   private shadeLand() {
@@ -730,7 +742,8 @@ export class Renderer {
     }
   }
 
-  private drawGrass(sim: Simulation, time: number) {
+  private drawGrass(sim: Simulation, time: number, windGrid?: WindGrid, tuftResponse?: TuftResponse,
+    sparseFixture = false) {
     const { width, height, stage: { buf32, zBuf, idBuf, emiBuf }, scale, ox, oy, world, lighting, lightIndex } = this;
     const view = world.projection, field = sim.vegetation, motion = this.bladeMotion;
     const cx0 = clamp((this.viewL - 22) / CELL | 0, 0, CELLS_W - 1), cx1 = clamp((this.viewR + 22) / CELL | 0, 0, CELLS_W - 1);
@@ -742,11 +755,22 @@ export class Renderer {
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       const blades = world.chunks[cy * CELLS_W + cx].blades;
       const left = cx * CELL, top = cy * CELL;
-      const w00 = windX(left,top,time), w10 = windX(left + CELL,top,time);
-      const w01 = windX(left,top + CELL,time), w11 = windX(left + CELL,top + CELL,time);
+      let w00 = 0, w10 = 0, w01 = 0, w11 = 0;
+      if (windGrid) {
+        windGrid.sample(left, top, this.windCorners);
+        windGrid.sample(left + CELL, top, this.windCorners, 2);
+        windGrid.sample(left, top + CELL, this.windCorners, 4);
+        windGrid.sample(left + CELL, top + CELL, this.windCorners, 6);
+      } else {
+        w00 = windX(left,top,time); w10 = windX(left + CELL,top,time);
+        w01 = windX(left,top + CELL,time); w11 = windX(left + CELL,top + CELL,time);
+      }
       for (let i = 0; i < blades.length; i += BLADE_STRIDE) {
         const x = blades[i], y = blades[i + 1], z = blades[i + 2], h = blades[i + 3], flower = blades[i + 5], seed = blades[i + 6];
         const damage = blades[i + 7];
+        // Thin only the grass-only fixture. The stable per-blade seed keeps the
+        // canopy and matched control spatially consistent across every frame.
+        if (sparseFixture && seed >= this.honamiGrassDensity * 2048) continue;
         if (damage > .91) continue;
         const baseX = x * scale + ox, baseY = (y * view.squash - z * view.lift) * scale + oy;
         if (baseX < -4 || baseX >= width + 5 || baseY < 0 || baseY >= height + 18) continue;
@@ -755,12 +779,21 @@ export class Renderer {
         let squash = 1 - damage * .82;
         if (effect) {
           const u = (x - left) / CELL, v = (y - top) / CELL;
-          const wind = mix(mix(w00,w10,u),mix(w01,w11,u),v);
-          const flutter = sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
+          const wind = windGrid ? mix(mix(this.windCorners[0],this.windCorners[2],u),mix(this.windCorners[4],this.windCorners[6],u),v) :
+            mix(mix(w00,w10,u),mix(w01,w11,u),v);
+          const crossWind = windGrid ? mix(mix(this.windCorners[1],this.windCorners[3],u),mix(this.windCorners[5],this.windCorners[7],u),v) :
+            wind * .31 + sine[(timeB + seed * .67 + y * 11) & 2047] * .095;
+          const flutter = windGrid ? 0 : sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
           const stem = .8 + (seed % 419) * .0011;
-          field.sample(x,y,motion);
-          bendX += (wind * stem + flutter) * h + motion[0] * stem;
-          bendY += (wind * .31 + sine[(timeB + seed * .67 + y * 11) & 2047] * .095) * h + motion[1] * stem;
+          if (windGrid) motion[0] = motion[1] = motion[2] = 0;
+          else field.sample(x,y,motion);
+          if (tuftResponse) tuftResponse.sample(x,y,this.tuftMotion);
+          else this.tuftMotion[0] = this.tuftMotion[1] = this.tuftMotion[2] = 0;
+          const airGain = windGrid ? .48 : 1;
+          bendX += (wind * stem + flutter) * h * airGain + (motion[0] + this.tuftMotion[0]) * stem;
+          bendY += crossWind * h * airGain + (motion[1] + this.tuftMotion[1]) * stem;
+          // Rotor pressure presses the canopy visibly while keeping each root planted.
+          squash *= 1 - Math.min(.60, this.tuftMotion[2] * 1.65);
           squash *= 1 - motion[2] * .89;
           if (sim.tracks.active) {
             const a = (x | 0) + (y | 0) * WORLD_W;
@@ -774,7 +807,17 @@ export class Renderer {
             }
           }
         }
-        const heightZ = h * squash;
+        if (windGrid) {
+          const lateral2 = bendX * bendX + bendY * bendY, limit = h * .56;
+          if (lateral2 > limit * limit) {
+            const scaleBend = limit / Math.sqrt(lateral2); bendX *= scaleBend; bendY *= scaleBend;
+          }
+        }
+        let heightZ = h * squash;
+        if (windGrid) {
+          const ratio2 = (bendX * bendX + bendY * bendY) / (Math.max(3, h) ** 2);
+          heightZ *= Math.sqrt(Math.max(.52, 1 - ratio2 * .82));
+        }
         const tipX = baseX + bendX * scale, tipY = baseY + (bendY * view.squash - heightZ * view.lift) * scale;
         const tipD = ((y + bendY) * view.depthY + (z + heightZ) * view.depthZ) * scale;
         const rootD = (y * view.depthY + z * view.depthZ) * scale;
@@ -782,9 +825,12 @@ export class Renderer {
         const sample = clamp(baseX | 0, 0, width - 1) + clamp(baseY | 0, 0, height - 1) * width;
         const baseLight = lightIndex[sample];
         const src = blades[i + 4] | 0;
-        let rootColor = colors[Math.max(0, src - 2) * 64 + clamp(baseLight - 5, 0, 63)];
-        let middleColor = colors[src * 64 + clamp(baseLight - 2, 0, 63)];
-        const tiltLight = Math.round(clamp((bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h), -.8, .8) * 6);
+        const tilt = (bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h) * (windGrid ? 1.85 : 1);
+        const tiltLight = Math.round(clamp(windGrid && !this.honamiTiltShading ? 0 : tilt, -.8, .8) * 6);
+        const rootLight = Math.round(clamp(baseLight - 5 - (windGrid && this.honamiTiltShading ? Math.max(0,-tilt) * 4.5 : 0), 0, 63));
+        const middleLight = Math.round(clamp(baseLight - 2 + (windGrid && this.honamiTiltShading ? Math.max(0,tilt) * 2.4 : 0), 0, 63));
+        let rootColor = colors[Math.max(0, src - 2) * 64 + rootLight];
+        let middleColor = colors[src * 64 + middleLight];
         const tipLight = clamp(baseLight + tiltLight + (lit && this.beam[sample] > 5 ? 7 : 4), 0, 63);
         let tipColor = colors[clamp(src + (seed > 1560 ? 2 : 1), 0, 9) * 64 + tipLight];
         const bounceLight = this.flash[sample];
@@ -798,7 +844,11 @@ export class Renderer {
         let xx = baseX, yy = baseY, d = rootD + .13;
         count++;
         for (let j = 0; j <= line; j++, xx += dx, yy += dy, d += dd) {
-          const sx = (xx - (j > 0 && j < line ? bend : 0)) | 0, sy = yy | 0;
+          const t = j / line;
+          const curve = windGrid && h >= 5 ? .30 * t + .70 * t * t : t;
+          const px = windGrid ? baseX + (tipX - baseX) * curve : xx - (j > 0 && j < line ? bend : 0);
+          const py = windGrid ? baseY + (tipY - baseY) * curve : yy;
+          const sx = px | 0, sy = py | 0;
           if (sx < 0 || sx >= width || sy < 0 || sy >= height) continue;
           const pixel = sy * width + sx;
           if (d > zBuf[pixel]) {
@@ -840,6 +890,18 @@ export class Renderer {
       const z = this.world.groundElevation(x,y) + 5 + n * 17 + sine[(i * 153 - j * 79 + time * 74) & 2047] * 7;
       const brightness = (.32 + .39 * n) * (1 - this.lighting.night * .64);
       this.blendPixel(this.projectX(x) | 0, this.projectY(y,z) | 0, this.depth(y,z), n > .93 ? pink : gold, brightness);
+    }
+  }
+
+  private drawHonamiMotes(motes: HonamiMotes) {
+    const gold = rgba(231 * this.lighting.red, 218 * this.lighting.green, 150 * this.lighting.blue);
+    const rose = rgba(229 * this.lighting.red, 155 * this.lighting.green, 188 * this.lighting.blue);
+    for (let i = 0; i < motes.count; i++) {
+      const x = motes.x[i], y = motes.y[i];
+      if (x < this.viewL - 4 || x > this.viewR + 4 || y < this.viewT - 4 || y > this.viewB + 4) continue;
+      const z = this.world.groundElevation(x, y) + motes.height[i];
+      const sx = this.projectX(x) | 0, sy = this.projectY(y, z) | 0;
+      this.blendPixel(sx, sy, this.depth(y, z), motes.tone[i] ? rose : gold, motes.tone[i] ? .68 : .57);
     }
   }
 
