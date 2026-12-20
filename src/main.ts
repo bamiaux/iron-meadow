@@ -7,6 +7,7 @@ import { WebGpuRenderer } from './webgpu-renderer';
 import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
+import { VisualClock } from './visual-clock';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const plyCanvas = byId<HTMLCanvasElement>('world');
@@ -47,6 +48,7 @@ requestAnimationFrame(() => requestAnimationFrame(start));
 async function start() {
   const world = new World();
   const sim = new Simulation(world);
+  const visualClock = honamiScene ? new VisualClock() : null;
   const plyRenderer = new Renderer(plyCanvas, world);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
   const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
@@ -118,6 +120,7 @@ async function start() {
 
   const reset = () => {
     sim.reset();
+    visualClock?.reset();
     canvas.style.cursor = '';
     sim.demo = demoMode;
     Object.assign(camera, honamiScene ? { x: 530, y: 1400, zoom: 1, follow: false } :
@@ -227,7 +230,16 @@ async function start() {
 
   function render(alpha: number) {
     renderer.render(sim, sim.interpolate(alpha), camera,
-      honamiScene ? 0 : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene);
+      honamiScene ? visualClock!.seconds : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene);
+  }
+
+  let lastHonamiFrame = 0;
+  function honamiLoop(now: number) {
+    const elapsed = lastHonamiFrame ? Math.min((now - lastHonamiFrame) / 1000, .25) : 1 / 60;
+    lastHonamiFrame = now;
+    visualClock!.frame(elapsed, () => {});
+    render(1);
+    if (visualClock!.tick < 45 * 60) requestAnimationFrame(honamiLoop);
   }
 
   function step() {
@@ -265,6 +277,7 @@ async function start() {
 
   const driving = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyZ', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   addEventListener('keydown', e => {
+    if (honamiScene) { e.preventDefault(); return; }
     if ((e.target as HTMLElement).tagName === 'INPUT' && !e.code.startsWith('F') && e.code !== 'Escape') return;
     if (driving.includes(e.code)) {
       keys.add(e.code); e.preventDefault();
@@ -294,12 +307,12 @@ async function start() {
     if (paused) { render(1); renderHUD(0); }
   });
 
-  addEventListener('keyup', e => keys.delete(e.code));
+  addEventListener('keyup', e => { if (!honamiScene) keys.delete(e.code); });
   addEventListener('blur', () => { keys.clear(); dragging = false; field.classList.remove('panning'); });
   const bindCanvas = (target: HTMLCanvasElement) => {
     target.addEventListener('contextmenu', e => { if (target === canvas) e.preventDefault(); });
     target.addEventListener('pointermove', e => {
-    if (target !== canvas) return;
+    if (honamiScene || target !== canvas) return;
     mouseX = e.clientX; mouseY = e.clientY; pointer = true;
     if (dragging) {
       camera.x -= (e.clientX - dragX) * canvas.width / bounds.width * renderer.invScale;
@@ -316,7 +329,7 @@ async function start() {
     });
     target.addEventListener('pointerleave', () => { if (target === canvas) { pointer = false; reticle.hidden = true; } });
     target.addEventListener('pointerdown', e => {
-    if (target !== canvas) return;
+    if (honamiScene || target !== canvas) return;
     if (e.button === 1) {
       e.preventDefault(); dragging = true; camera.follow = false;
       dragX = e.clientX; dragY = e.clientY; reticle.hidden = true;
@@ -337,7 +350,7 @@ async function start() {
     target.addEventListener('pointerup', stopPan);
     target.addEventListener('lostpointercapture', stopPan);
     target.addEventListener('wheel', e => {
-      if (target !== canvas) return;
+      if (honamiScene || target !== canvas) return;
       e.preventDefault();
       zoomTarget = clamp(zoomTarget * Math.exp(-e.deltaY * .0011), .67, 1.8);
     }, { passive: false });
@@ -363,6 +376,7 @@ async function start() {
       effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, p99, metrics: { ...renderer.metrics },
       renderer: renderer instanceof WebGpuRenderer ? renderer.rendererStatus : 'ply2d · CPU raster',
       scene: honamiScene ? 'honami' : null, seed: honamiScene ? 9720 : null,
+      visualTick: visualClock?.tick ?? null, visualTime: visualClock?.seconds ?? null,
       fixtureGround: honamiScene ? world.surface(camera.x, camera.y) : null,
       gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
       rendererMemoryBytes: renderer instanceof WebGpuRenderer ? renderer.memoryEstimateBytes : null,
@@ -400,6 +414,7 @@ async function start() {
     };
     const advance = (seconds: number) => {
       if (!paused) throw new Error('Advancing requires paused inspection mode');
+      if (honamiScene) throw new Error('Gameplay is frozen in the Honami fixture; use ironMeadow.honami.seek');
       const end = clamp(Math.round(seconds * 60),sim.tick,(demoMode === 'polish' ? POLISH_DURATION + 2 : 45) * 60);
       while (sim.tick < end) step();
       render(1);
@@ -426,6 +441,29 @@ async function start() {
     };
     Object.assign(window, { ironMeadow: {
       state, advance, replayInput, clock: () => sim.tick, terrain: query,
+      honami: visualClock ? {
+        reset() { visualClock.reset(); sim.vegetation.reset(); render(1); return { tick: visualClock.tick, seconds: visualClock.seconds }; },
+        seek(seconds: number) {
+          if (!paused) throw new Error('Seeking Honami requires paused inspection mode');
+          const tick = visualClock.advanceTo(clamp(seconds, 0, 45), () => {}, () => sim.vegetation.reset());
+          render(1);
+          return { tick, seconds: visualClock.seconds, simulationTick: sim.tick, camera: { ...camera } };
+        },
+        cadence(seconds: number, framesPerSecond: number) {
+          if (!paused) throw new Error('Replaying Honami requires paused inspection mode');
+          visualClock.reset(); sim.vegetation.reset();
+          let elapsed = 0;
+          const frame = 1 / clamp(framesPerSecond, 1, 240);
+          while (elapsed + 1e-10 < seconds) {
+            const dt = Math.min(frame, seconds - elapsed);
+            visualClock.frame(dt, () => {});
+            elapsed += dt;
+          }
+          render(1);
+          return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick };
+        },
+        state() { return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick, camera: { ...camera } }; },
+      } : null,
       async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
         if (renderer instanceof WebGpuRenderer) {
           if (lastFrame) await renderer.captureCurrentTo(target);
@@ -478,5 +516,6 @@ async function start() {
   render(1);
   renderHUD(0);
   byId('loading').hidden = true;
-  if (!paused && !honamiScene) requestAnimationFrame(loop);
+  if (honamiScene && !paused) requestAnimationFrame(honamiLoop);
+  else if (!paused) requestAnimationFrame(loop);
 }
