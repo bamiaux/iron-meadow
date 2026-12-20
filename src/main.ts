@@ -8,6 +8,7 @@ import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
 import { VisualClock } from './visual-clock';
+import { WindGrid } from './honami';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const plyCanvas = byId<HTMLCanvasElement>('world');
@@ -49,6 +50,10 @@ async function start() {
   const world = new World();
   const sim = new Simulation(world);
   const visualClock = honamiScene ? new VisualClock() : null;
+  const originalWindControl = honamiScene && params.get('control') === 'wind';
+  const windGrid = honamiScene && !originalWindControl ? new WindGrid(9720) : null;
+  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.setAmbient(0); };
+  const stepHonami = (dt: number, tick: number) => windGrid?.setAmbient((tick + 1) * dt);
   const plyRenderer = new Renderer(plyCanvas, world);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
   const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
@@ -121,6 +126,7 @@ async function start() {
   const reset = () => {
     sim.reset();
     visualClock?.reset();
+    resetHonamiHistory();
     canvas.style.cursor = '';
     sim.demo = demoMode;
     Object.assign(camera, honamiScene ? { x: 530, y: 1400, zoom: 1, follow: false } :
@@ -230,14 +236,14 @@ async function start() {
 
   function render(alpha: number) {
     renderer.render(sim, sim.interpolate(alpha), camera,
-      honamiScene ? visualClock!.seconds : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene);
+      honamiScene ? visualClock!.seconds : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene, windGrid ?? undefined);
   }
 
   let lastHonamiFrame = 0;
   function honamiLoop(now: number) {
     const elapsed = lastHonamiFrame ? Math.min((now - lastHonamiFrame) / 1000, .25) : 1 / 60;
     lastHonamiFrame = now;
-    visualClock!.frame(elapsed, () => {});
+    visualClock!.frame(elapsed, stepHonami);
     render(1);
     if (visualClock!.tick < 45 * 60) requestAnimationFrame(honamiLoop);
   }
@@ -377,6 +383,7 @@ async function start() {
       renderer: renderer instanceof WebGpuRenderer ? renderer.rendererStatus : 'ply2d · CPU raster',
       scene: honamiScene ? 'honami' : null, seed: honamiScene ? 9720 : null,
       visualTick: visualClock?.tick ?? null, visualTime: visualClock?.seconds ?? null,
+      control: honamiScene ? originalWindControl : null, windSamples: windGrid?.sampleCount ?? 0,
       fixtureGround: honamiScene ? world.surface(camera.x, camera.y) : null,
       gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
       rendererMemoryBytes: renderer instanceof WebGpuRenderer ? renderer.memoryEstimateBytes : null,
@@ -423,6 +430,7 @@ async function start() {
     };
     const replayInput = (x: number, y: number, ticks: number, heading?: number, position?: [number,number]) => {
       if (!paused) throw new Error('Input replay requires paused inspection mode');
+      if (honamiScene) throw new Error('Driving is frozen in the Honami fixture');
       if (position) {
         sim.reset(); mapRevision = -1;
         sim.pose.x = position[0]; sim.pose.y = position[1]; sim.pose.z = world.groundElevation(position[0],position[1]);
@@ -442,27 +450,33 @@ async function start() {
     Object.assign(window, { ironMeadow: {
       state, advance, replayInput, clock: () => sim.tick, terrain: query,
       honami: visualClock ? {
-        reset() { visualClock.reset(); sim.vegetation.reset(); render(1); return { tick: visualClock.tick, seconds: visualClock.seconds }; },
+        reset() { visualClock.reset(); resetHonamiHistory(); render(1); return { tick: visualClock.tick, seconds: visualClock.seconds }; },
         seek(seconds: number) {
           if (!paused) throw new Error('Seeking Honami requires paused inspection mode');
-          const tick = visualClock.advanceTo(clamp(seconds, 0, 45), () => {}, () => sim.vegetation.reset());
+          const tick = visualClock.advanceTo(clamp(seconds, 0, 45), stepHonami, resetHonamiHistory);
           render(1);
           return { tick, seconds: visualClock.seconds, simulationTick: sim.tick, camera: { ...camera } };
         },
         cadence(seconds: number, framesPerSecond: number) {
           if (!paused) throw new Error('Replaying Honami requires paused inspection mode');
-          visualClock.reset(); sim.vegetation.reset();
+          visualClock.reset(); resetHonamiHistory();
           let elapsed = 0;
           const frame = 1 / clamp(framesPerSecond, 1, 240);
           while (elapsed + 1e-10 < seconds) {
             const dt = Math.min(frame, seconds - elapsed);
-            visualClock.frame(dt, () => {});
+            visualClock.frame(dt, stepHonami);
             elapsed += dt;
           }
           render(1);
           return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick };
         },
         state() { return { tick: visualClock.tick, seconds: visualClock.seconds, simulationTick: sim.tick, camera: { ...camera } }; },
+        sampleWind(x: number, y: number) { return windGrid?.sampleAt(x, y) ?? null; },
+        probeDiagonal(x: number, y: number) {
+          const field = new WindGrid(9720);
+          field.setDiagonalTestField();
+          return field.sampleAt(x, y);
+        },
       } : null,
       async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
         if (renderer instanceof WebGpuRenderer) {
@@ -482,6 +496,7 @@ async function start() {
       },
       turretAt(angle: number, x: number, y: number, zoom: number, preferredPlane?: boolean) {
         if (!paused) throw new Error('Turret capture requires paused inspection mode');
+        if (honamiScene) throw new Error('Vehicle controls are excluded from the Honami fixture');
         sim.pose.turret = sim.previous.turret = angle;
         if (preferredPlane !== undefined) renderer.preferCannonPlane(preferredPlane);
         Object.assign(camera,{ x,y,zoom,follow: false });
@@ -490,6 +505,7 @@ async function start() {
       canStep(x: number, y: number, tx: number, ty: number) { return world.canStep(x,y,tx,ty); },
       impact(x: number, y: number) {
         if (!paused) throw new Error('Impact requires paused inspection mode');
+        if (honamiScene) throw new Error('Terrain edits are excluded from the Honami fixture');
         sim.destruction.impact(x,y);
         render(1);
         return state();

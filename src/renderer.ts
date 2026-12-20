@@ -4,6 +4,7 @@ import { Lighting } from './lighting';
 import { ImpactPainter, emissiveBounce } from './impact-art';
 import { SHOT_STRIDE } from './destruction';
 import type { Destruction } from './destruction';
+import type { WindGrid } from './honami';
 import { windX } from './vegetation';
 import type { SurfaceSample } from './surface-sample';
 import { clamp, mix, rgba, sine, SQUASH, TAU } from './math';
@@ -27,6 +28,7 @@ const viewMatrix = (): Mat3 => [1, 0, 0, 0, 1, 0, 0, 0, 1];
 export class Renderer {
   readonly lighting = new Lighting();
   private readonly bladeMotion = new Float32Array(3);
+  private readonly windCorners = new Float32Array(8);
   readonly models = vehicleModels();
   scenery = sceneryModels();
   readonly impacts = new ImpactPainter(this);
@@ -150,7 +152,7 @@ export class Renderer {
     if (out.length > 2) out[2] = this.world.atlasHeight[i] / 256;
   }
 
-  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1, grassOnly = false) {
+  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1, grassOnly = false, windGrid?: WindGrid) {
     const metrics = this.metrics, total = performance.now(), view = this.world.projection;
     this.scale = PIXEL_SCALE * this.width / 640 * camera.zoom;
     this.invScale = 1 / this.scale;
@@ -187,7 +189,7 @@ export class Renderer {
     }
 
     mark = performance.now();
-    this.drawGrass(sim, time);
+    this.drawGrass(sim, time, windGrid);
     metrics.vegetation = performance.now() - mark;
     mark = performance.now();
     if (!grassOnly && sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
@@ -733,7 +735,7 @@ export class Renderer {
     }
   }
 
-  private drawGrass(sim: Simulation, time: number) {
+  private drawGrass(sim: Simulation, time: number, windGrid?: WindGrid) {
     const { width, height, stage: { buf32, zBuf, idBuf, emiBuf }, scale, ox, oy, world, lighting, lightIndex } = this;
     const view = world.projection, field = sim.vegetation, motion = this.bladeMotion;
     const cx0 = clamp((this.viewL - 22) / CELL | 0, 0, CELLS_W - 1), cx1 = clamp((this.viewR + 22) / CELL | 0, 0, CELLS_W - 1);
@@ -745,8 +747,16 @@ export class Renderer {
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       const blades = world.chunks[cy * CELLS_W + cx].blades;
       const left = cx * CELL, top = cy * CELL;
-      const w00 = windX(left,top,time), w10 = windX(left + CELL,top,time);
-      const w01 = windX(left,top + CELL,time), w11 = windX(left + CELL,top + CELL,time);
+      let w00 = 0, w10 = 0, w01 = 0, w11 = 0;
+      if (windGrid) {
+        windGrid.sample(left, top, this.windCorners);
+        windGrid.sample(left + CELL, top, this.windCorners, 2);
+        windGrid.sample(left, top + CELL, this.windCorners, 4);
+        windGrid.sample(left + CELL, top + CELL, this.windCorners, 6);
+      } else {
+        w00 = windX(left,top,time); w10 = windX(left + CELL,top,time);
+        w01 = windX(left,top + CELL,time); w11 = windX(left + CELL,top + CELL,time);
+      }
       for (let i = 0; i < blades.length; i += BLADE_STRIDE) {
         const x = blades[i], y = blades[i + 1], z = blades[i + 2], h = blades[i + 3], flower = blades[i + 5], seed = blades[i + 6];
         const damage = blades[i + 7];
@@ -758,12 +768,15 @@ export class Renderer {
         let squash = 1 - damage * .82;
         if (effect) {
           const u = (x - left) / CELL, v = (y - top) / CELL;
-          const wind = mix(mix(w00,w10,u),mix(w01,w11,u),v);
-          const flutter = sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
+          const wind = windGrid ? mix(mix(this.windCorners[0],this.windCorners[2],u),mix(this.windCorners[4],this.windCorners[6],u),v) :
+            mix(mix(w00,w10,u),mix(w01,w11,u),v);
+          const crossWind = windGrid ? mix(mix(this.windCorners[1],this.windCorners[3],u),mix(this.windCorners[5],this.windCorners[7],u),v) :
+            wind * .31 + sine[(timeB + seed * .67 + y * 11) & 2047] * .095;
+          const flutter = windGrid ? 0 : sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
           const stem = .8 + (seed % 419) * .0011;
           field.sample(x,y,motion);
           bendX += (wind * stem + flutter) * h + motion[0] * stem;
-          bendY += (wind * .31 + sine[(timeB + seed * .67 + y * 11) & 2047] * .095) * h + motion[1] * stem;
+          bendY += crossWind * h + motion[1] * stem;
           squash *= 1 - motion[2] * .89;
           if (sim.tracks.active) {
             const a = (x | 0) + (y | 0) * WORLD_W;
