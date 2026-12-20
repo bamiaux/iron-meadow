@@ -150,7 +150,7 @@ export class Renderer {
     if (out.length > 2) out[2] = this.world.atlasHeight[i] / 256;
   }
 
-  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1) {
+  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1, grassOnly = false) {
     const metrics = this.metrics, total = performance.now(), view = this.world.projection;
     this.scale = PIXEL_SCALE * this.width / 640 * camera.zoom;
     this.invScale = 1 / this.scale;
@@ -169,30 +169,31 @@ export class Renderer {
     this.lighting.update(sim.lighting);
     this.lighting.headlights = sim.headlights;
     this.lighting.normalScale = this.invScale;
-    this.prepareLight(p, sim, time);
+    this.prepareLight(p, sim, time, !grassOnly);
     this.transientLighting(sim.destruction, p);
     metrics.lighting = performance.now() - mark;
 
     mark = performance.now();
     this.terrain(sim);
     metrics.terrain = performance.now() - mark;
-    mark = performance.now();
-    this.drawWater(sim, p, time);
-    metrics.water = performance.now() - mark;
-
-    this.drawScenery(sim.destruction,time);
-    mark = performance.now();
-    this.drawVehicle(p, sim, time);
-    metrics.vehicle = performance.now() - mark;
+    if (!grassOnly) {
+      mark = performance.now();
+      this.drawWater(sim, p, time);
+      metrics.water = performance.now() - mark;
+      this.drawScenery(sim.destruction,time);
+      mark = performance.now();
+      this.drawVehicle(p, sim, time);
+      metrics.vehicle = performance.now() - mark;
+    }
 
     mark = performance.now();
     this.drawGrass(sim, time);
     metrics.vegetation = performance.now() - mark;
     mark = performance.now();
-    if (sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
-    this.impacts.draw(sim.destruction, alpha, this.lighting.night);
+    if (!grassOnly && sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
+    if (!grassOnly) this.impacts.draw(sim.destruction, alpha, this.lighting.night);
     metrics.effects = performance.now() - mark;
-    if (sim.target) this.drawTarget(sim.targetX, sim.targetY, time);
+    if (!grassOnly && sim.target) this.drawTarget(sim.targetX, sim.targetY, time);
     this.ctx.putImageData(this.image, 0, 0);
     metrics.render = performance.now() - total;
   }
@@ -215,7 +216,7 @@ export class Renderer {
     }
   }
 
-  private prepareLight(p: Pose, sim: Simulation, time: number) {
+  private prepareLight(p: Pose, sim: Simulation, time: number, castActors = true) {
     this.shadow.fill(0); this.beam.fill(0);
     this.contactShadow.fill(0); this.hullOcclusion.fill(0);
     const { width, height, scale, invScale, ox, oy, lighting } = this;
@@ -234,7 +235,7 @@ export class Renderer {
     this.shadeLand();
     const shx = lighting.sx, shy = lighting.sy, shade = lighting.shadow;
     const margin = 180;
-    for (const prop of this.world.props) {
+    if (castActors) for (const prop of this.world.props) {
       const { x, y, z, kind } = prop;
       const broken = prop.crushed > 0 || prop.damage >= .88;
       if (broken && kind === 2) continue;
@@ -256,9 +257,11 @@ export class Renderer {
           scale * (3 + j * .56) * size, scale * (2 + j * .48) * size, 12 * shade);
       }
     }
-    const c = Math.cos(p.heading), s = Math.sin(p.heading);
-    this.projectVehicleShadow(p, c, s, sim, time);
-    if (sim.headlights) this.projectHeadlights(p, c, s);
+    if (castActors) {
+      const c = Math.cos(p.heading), s = Math.sin(p.heading);
+      this.projectVehicleShadow(p, c, s, sim, time);
+      if (sim.headlights) this.projectHeadlights(p, c, s);
+    }
   }
 
   private shadeLand() {

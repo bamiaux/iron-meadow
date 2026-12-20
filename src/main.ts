@@ -15,6 +15,7 @@ let canvas = plyCanvas;
 const params = new URLSearchParams(location.search);
 const demoParam = params.get('demo');
 const demoMode = demoParam === 'destruction' || demoParam === 'verticality' || demoParam === 'polish' || demoParam === 'idle' ? demoParam : demoParam === '1' ? 'drive' : false;
+const honamiScene = params.get('scene') === 'honami';
 const inspect = params.get('inspect') === '1';
 const paused = inspect && params.get('paused') === '1';
 
@@ -48,7 +49,7 @@ async function start() {
   const sim = new Simulation(world);
   const plyRenderer = new Renderer(plyCanvas, world);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
-  const requestedRenderer = params.get('renderer') === 'webgpu';
+  const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
   let ready = false;
   const fallback = (reason: string) => {
     if (!(renderer instanceof WebGpuRenderer)) return;
@@ -69,6 +70,10 @@ async function start() {
     rendererStatus.textContent = 'ply2d · CPU raster';
   }
   rendererStatus.hidden = false;
+  if (honamiScene) {
+    hud.hidden = true;
+    reticle.hidden = true;
+  }
   sim.demo = demoMode;
   demoLabel.hidden = !demoMode;
   const camera: Camera = { x: START_X + 31, y: START_Y - 38, zoom: 1, follow: true };
@@ -76,6 +81,7 @@ async function start() {
   const fixedRidgeCamera = { x: 797, y: 689, zoom: 1.08, follow: false };
   if (demoMode === 'verticality') Object.assign(camera, fixedRidgeCamera);
   if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
+  if (honamiScene) Object.assign(camera, { x: 530, y: 1400, zoom: 1, follow: false });
   const keys = new Set<string>();
   const aim = new Float64Array(3);
   let bounds = canvas.getBoundingClientRect();
@@ -114,7 +120,8 @@ async function start() {
     sim.reset();
     canvas.style.cursor = '';
     sim.demo = demoMode;
-    Object.assign(camera, demoMode === 'verticality' ? fixedRidgeCamera : initialCamera);
+    Object.assign(camera, honamiScene ? { x: 530, y: 1400, zoom: 1, follow: false } :
+      demoMode === 'verticality' ? fixedRidgeCamera : initialCamera);
     if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
     zoomTarget = camera.zoom;
     mapRevision = -1;
@@ -219,7 +226,8 @@ async function start() {
   }
 
   function render(alpha: number) {
-    renderer.render(sim, sim.interpolate(alpha), camera, phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha);
+    renderer.render(sim, sim.interpolate(alpha), camera,
+      honamiScene ? 0 : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene);
   }
 
   function step() {
@@ -354,6 +362,8 @@ async function start() {
       leftTracks: sim.tracks.left, rightTracks: sim.tracks.right, wetTracks: sim.tracks.wetStamps, lighting: sim.lighting, headlights: sim.headlights,
       effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, p99, metrics: { ...renderer.metrics },
       renderer: renderer instanceof WebGpuRenderer ? renderer.rendererStatus : 'ply2d · CPU raster',
+      scene: honamiScene ? 'honami' : null, seed: honamiScene ? 9720 : null,
+      fixtureGround: honamiScene ? world.surface(camera.x, camera.y) : null,
       gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
       rendererMemoryBytes: renderer instanceof WebGpuRenderer ? renderer.memoryEstimateBytes : null,
       camera: { ...camera }, simTime, showcase: sim.polishIndex, rutRevision: world.rutRevision,
@@ -468,5 +478,5 @@ async function start() {
   render(1);
   renderHUD(0);
   byId('loading').hidden = true;
-  if (!paused) requestAnimationFrame(loop);
+  if (!paused && !honamiScene) requestAnimationFrame(loop);
 }
