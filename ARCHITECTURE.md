@@ -127,6 +127,7 @@ Use `?renderer=ply2d&scene=honami` on a separate branch from main. Confirm the C
 - Iron Meadow owns a world-space horizontal vector field. Combine seeded travelling gusts with a persistent residual. Backtrace and bilinearly sample the previous grid into a second preallocated buffer, dissipate and inject local forces. Use ambient inflow at borders. Test bounded finite values and no wraparound.
 - Approximate outwash with smooth radial rings plus opposite tangential velocities. Vary radius and strength with scripted height. After shutdown only the residual and plant response persist above ambient.
 - Reuse the spring response in `src/vegetation.ts` where practical. Separate fast air motion, delayed tuft bending and slow track compression. Share a seeded stiffness within a tuft with small blade variations. No independent random frame noise.
+- Couple a soft pressure response to the two rotor footprints. Rooted tufts shorten under downwash, then spring back after lift without drawing a disk or shadow.
 - Extend `drawGrass` in `src/renderer.ts` locally. Keep short blades cheap, curve taller blades with fixed roots and approximate length conservation. Maintain depth, contact and tip lighting. Let tilt move patches of light even below one pixel of displacement. Sample the same wind for optional pollen. No library fork or GPU port required.
 
 ### Fixed sequence

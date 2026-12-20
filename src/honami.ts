@@ -116,7 +116,10 @@ export class WindGrid {
   private injectRotorWakes(seconds: number, dt: number) {
     const config = rotorConfig(seconds);
     if (!config.strength) return;
-    const width = 17 + config.radius * .11, injection = DECAY_RATE * dt * 2.7 * config.strength;
+    // Keep the pressure imprint broad enough to span multiple 32-unit cells at
+    // gameplay zoom, so the two rotor bands read as a canopy wave instead of
+    // collapsing into grid-scale speckle.
+    const width = 28 + config.radius * .20, injection = DECAY_RATE * dt * 3.15 * config.strength;
     for (let j = 1; j < WIND_HEIGHT - 1; j++) for (let i = 1; i < WIND_WIDTH - 1; i++) {
       const x = i * WIND_CELL, y = j * WIND_CELL, p = (i + j * WIND_WIDTH) * 2;
       for (let rotor = 0; rotor < 2; rotor++) {
@@ -126,7 +129,7 @@ export class WindGrid {
         const ux = dx * inv, uy = dy * inv;
         const core = 1 - Math.exp(-((distance / 12) ** 2));
         const radial = Math.exp(-(((distance - config.radius) / width) ** 2) * 1.15) * core;
-        const swirl = Math.exp(-((distance / (config.radius * 1.65)) ** 2)) * core * direction * 1.22;
+        const swirl = Math.exp(-((distance / (config.radius * 1.65)) ** 2)) * core * direction * 1.38;
         const vx = (ux * radial - uy * swirl) * injection;
         const vy = (uy * radial + ux * swirl) * injection;
         this.residual[p] = clamp(this.residual[p] + vx, -6, 6);
@@ -205,9 +208,12 @@ export class TuftResponse {
   private readonly bendY = new Float32Array(TUFT_AREA);
   private readonly velocityX = new Float32Array(TUFT_AREA);
   private readonly velocityY = new Float32Array(TUFT_AREA);
+  private readonly flatten = new Float32Array(TUFT_AREA);
+  private readonly flattenVelocity = new Float32Array(TUFT_AREA);
   private readonly stiffness = new Float32Array(TUFT_AREA);
   private readonly targetX = new Float32Array(TUFT_AREA);
   private readonly targetY = new Float32Array(TUFT_AREA);
+  private readonly targetFlatten = new Float32Array(TUFT_AREA);
   private readonly requested = new Uint32Array(TUFT_AREA);
   private readonly listed = new Uint8Array(TUFT_AREA);
   private readonly active = new Int32Array(TUFT_AREA);
@@ -222,8 +228,10 @@ export class TuftResponse {
     }
   }
 
-  update(wind: WindGrid, minX: number, minY: number, maxX: number, maxY: number, dt: number) {
+  update(wind: WindGrid, minX: number, minY: number, maxX: number, maxY: number, dt: number, seconds = 0) {
     this.epoch++;
+    const rotor = rotorConfig(seconds);
+    const footprint2 = (rotor.radius * .92) ** 2;
     const x0 = clamp(Math.floor(minX / VEGETATION_CELL), 0, VEGETATION_WIDTH - 1);
     const y0 = clamp(Math.floor(minY / VEGETATION_CELL), 0, VEGETATION_HEIGHT - 1);
     const x1 = clamp(Math.ceil(maxX / VEGETATION_CELL), 0, VEGETATION_WIDTH - 1);
@@ -231,8 +239,16 @@ export class TuftResponse {
     for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
       const cell = i + j * VEGETATION_WIDTH;
       wind.sample(i * VEGETATION_CELL, j * VEGETATION_CELL, this.scratch);
-      this.targetX[cell] = clamp(this.scratch[0] * 3.2, -7, 8);
-      this.targetY[cell] = clamp(this.scratch[1] * 3.2, -7, 8);
+      this.targetX[cell] = clamp(this.scratch[0] * 3.75, -7, 8);
+      this.targetY[cell] = clamp(this.scratch[1] * 3.75, -7, 8);
+      let pressure = 0;
+      if (rotor.strength > 0) {
+        const x = i * VEGETATION_CELL, y = j * VEGETATION_CELL;
+        const leftX = x - rotor.x + rotor.separation, rightX = x - rotor.x - rotor.separation;
+        const dy = y - rotor.y;
+        pressure = Math.exp(-(Math.min(leftX * leftX, rightX * rightX) + dy * dy) / footprint2);
+      }
+      this.targetFlatten[cell] = pressure * rotor.strength * .38;
       this.requested[cell] = this.epoch;
       if (!this.listed[cell]) {
         this.listed[cell] = 1;
@@ -247,9 +263,13 @@ export class TuftResponse {
       const stiffness = this.stiffness[cell], damping = on ? 9.2 : 7.4;
       springStep(this.bendX, cell, this.velocityX, cell, x, stiffness, damping, dt);
       springStep(this.bendY, cell, this.velocityY, cell, y, stiffness, damping, dt);
+      springStep(this.flatten, cell, this.flattenVelocity, cell, on ? this.targetFlatten[cell] : 0,
+        stiffness * .78, on ? 10.1 : 7.6, dt);
       if (!on && Math.abs(this.bendX[cell]) + Math.abs(this.bendY[cell]) +
-        Math.abs(this.velocityX[cell]) + Math.abs(this.velocityY[cell]) < .02) {
+        Math.abs(this.velocityX[cell]) + Math.abs(this.velocityY[cell]) + Math.abs(this.flatten[cell]) +
+        Math.abs(this.flattenVelocity[cell]) < .02) {
         this.bendX[cell] = this.velocityX[cell] = this.bendY[cell] = this.velocityY[cell] = 0;
+        this.flatten[cell] = this.flattenVelocity[cell] = 0;
         this.listed[cell] = 0;
         this.active[n] = this.active[--this.count];
       } else n++;
@@ -262,6 +282,7 @@ export class TuftResponse {
     const cell = i + j * VEGETATION_WIDTH;
     out[0] = this.bendX[cell];
     out[1] = this.bendY[cell];
+    out[2] = this.flatten[cell];
   }
 
   responseAt(x: number, y: number) {
@@ -269,11 +290,13 @@ export class TuftResponse {
     const j = clamp(Math.round(y / VEGETATION_CELL), 0, VEGETATION_HEIGHT - 1);
     const cell = i + j * VEGETATION_WIDTH;
     return { bend: [this.bendX[cell], this.bendY[cell]], velocity: [this.velocityX[cell], this.velocityY[cell]],
+      flatten: this.flatten[cell],
       stiffness: this.stiffness[cell], root: [i * VEGETATION_CELL, j * VEGETATION_CELL] };
   }
 
   reset() {
     this.bendX.fill(0); this.bendY.fill(0); this.velocityX.fill(0); this.velocityY.fill(0);
+    this.flatten.fill(0); this.flattenVelocity.fill(0); this.targetFlatten.fill(0);
     this.targetX.fill(0); this.targetY.fill(0); this.requested.fill(0); this.listed.fill(0);
     this.count = this.epoch = 0;
   }

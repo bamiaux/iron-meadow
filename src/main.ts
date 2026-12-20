@@ -18,6 +18,9 @@ const params = new URLSearchParams(location.search);
 const demoParam = params.get('demo');
 const demoMode = demoParam === 'destruction' || demoParam === 'verticality' || demoParam === 'polish' || demoParam === 'idle' ? demoParam : demoParam === '1' ? 'drive' : false;
 const honamiScene = params.get('scene') === 'honami';
+const grassDensityParam = params.get('grass');
+const honamiGrassDensity = grassDensityParam === null ? .25 :
+  Number.isFinite(Number(grassDensityParam)) ? clamp(Number(grassDensityParam), .0625, 1) : .25;
 const inspect = params.get('inspect') === '1';
 const paused = inspect && params.get('paused') === '1';
 
@@ -57,6 +60,7 @@ async function start() {
   let motesEnabled = Boolean(windGrid) && params.get('motes') === '1';
   const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.reset(); tuftResponse?.reset(); motes?.reset(); };
   const plyRenderer = new Renderer(plyCanvas, world);
+  plyRenderer.setHonamiGrassDensity(honamiGrassDensity);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
   const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
   let ready = false;
@@ -98,7 +102,7 @@ async function start() {
     if (windGrid && tuftResponse) {
       const rx = plyRenderer.width * .5 * plyRenderer.invScale + 64;
       const ry = plyRenderer.height * .5 * plyRenderer.invScale / world.projection.squash + 96;
-      tuftResponse.update(windGrid, camera.x - rx, camera.y - ry, camera.x + rx, camera.y + ry, dt);
+      tuftResponse.update(windGrid, camera.x - rx, camera.y - ry, camera.x + rx, camera.y + ry, dt, (tick + 1) * dt);
     }
     if (windGrid && motes) motes.update(windGrid, dt);
   };
@@ -396,6 +400,7 @@ async function start() {
       effects: sim.effects, width: renderer.width, height: renderer.height, fps, p50, p95, p99, metrics: { ...renderer.metrics },
       renderer: renderer instanceof WebGpuRenderer ? renderer.rendererStatus : 'ply2d · CPU raster',
       scene: honamiScene ? 'honami' : null, seed: honamiScene ? 9720 : null,
+      grassDensity: honamiScene ? honamiGrassDensity : null,
       visualTick: visualClock?.tick ?? null, visualTime: visualClock?.seconds ?? null,
       control: honamiScene ? originalWindControl : null, windSamples: windGrid?.sampleCount ?? 0,
       activeTufts: tuftResponse?.count ?? 0,

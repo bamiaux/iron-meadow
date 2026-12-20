@@ -29,7 +29,8 @@ export class Renderer {
   readonly lighting = new Lighting();
   private readonly bladeMotion = new Float32Array(3);
   private readonly windCorners = new Float32Array(8);
-  private readonly tuftMotion = new Float32Array(2);
+  private readonly tuftMotion = new Float32Array(3);
+  private honamiGrassDensity = 1;
   readonly models = vehicleModels();
   scenery = sceneryModels();
   readonly impacts = new ImpactPainter(this);
@@ -107,6 +108,7 @@ export class Renderer {
 
   preferCannonPlane(enabled: boolean) { this.cannonCtx.planeHysteresis = enabled ? .26 : 0; }
   setHonamiTiltShading(enabled: boolean) { this.honamiTiltShading = enabled; }
+  setHonamiGrassDensity(density: number) { this.honamiGrassDensity = clamp(density, .0625, 1); }
 
   cycleResolution() { this.setResolution((this.resolution + 1) % RESOLUTIONS.length); }
 
@@ -193,7 +195,7 @@ export class Renderer {
     }
 
     mark = performance.now();
-    this.drawGrass(sim, time, windGrid, tuftResponse);
+    this.drawGrass(sim, time, windGrid, tuftResponse, grassOnly);
     metrics.vegetation = performance.now() - mark;
     mark = performance.now();
     if (grassOnly && motes) this.drawHonamiMotes(motes);
@@ -740,7 +742,8 @@ export class Renderer {
     }
   }
 
-  private drawGrass(sim: Simulation, time: number, windGrid?: WindGrid, tuftResponse?: TuftResponse) {
+  private drawGrass(sim: Simulation, time: number, windGrid?: WindGrid, tuftResponse?: TuftResponse,
+    sparseFixture = false) {
     const { width, height, stage: { buf32, zBuf, idBuf, emiBuf }, scale, ox, oy, world, lighting, lightIndex } = this;
     const view = world.projection, field = sim.vegetation, motion = this.bladeMotion;
     const cx0 = clamp((this.viewL - 22) / CELL | 0, 0, CELLS_W - 1), cx1 = clamp((this.viewR + 22) / CELL | 0, 0, CELLS_W - 1);
@@ -765,6 +768,9 @@ export class Renderer {
       for (let i = 0; i < blades.length; i += BLADE_STRIDE) {
         const x = blades[i], y = blades[i + 1], z = blades[i + 2], h = blades[i + 3], flower = blades[i + 5], seed = blades[i + 6];
         const damage = blades[i + 7];
+        // Thin only the grass-only fixture. The stable per-blade seed keeps the
+        // canopy and matched control spatially consistent across every frame.
+        if (sparseFixture && seed >= this.honamiGrassDensity * 2048) continue;
         if (damage > .91) continue;
         const baseX = x * scale + ox, baseY = (y * view.squash - z * view.lift) * scale + oy;
         if (baseX < -4 || baseX >= width + 5 || baseY < 0 || baseY >= height + 18) continue;
@@ -782,10 +788,12 @@ export class Renderer {
           if (windGrid) motion[0] = motion[1] = motion[2] = 0;
           else field.sample(x,y,motion);
           if (tuftResponse) tuftResponse.sample(x,y,this.tuftMotion);
-          else this.tuftMotion[0] = this.tuftMotion[1] = 0;
+          else this.tuftMotion[0] = this.tuftMotion[1] = this.tuftMotion[2] = 0;
           const airGain = windGrid ? .48 : 1;
           bendX += (wind * stem + flutter) * h * airGain + (motion[0] + this.tuftMotion[0]) * stem;
           bendY += crossWind * h * airGain + (motion[1] + this.tuftMotion[1]) * stem;
+          // Rotor pressure presses the canopy visibly while keeping each root planted.
+          squash *= 1 - Math.min(.60, this.tuftMotion[2] * 1.65);
           squash *= 1 - motion[2] * .89;
           if (sim.tracks.active) {
             const a = (x | 0) + (y | 0) * WORLD_W;
@@ -817,7 +825,7 @@ export class Renderer {
         const sample = clamp(baseX | 0, 0, width - 1) + clamp(baseY | 0, 0, height - 1) * width;
         const baseLight = lightIndex[sample];
         const src = blades[i + 4] | 0;
-        const tilt = (bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h) * (windGrid ? 1.55 : 1);
+        const tilt = (bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h) * (windGrid ? 1.85 : 1);
         const tiltLight = Math.round(clamp(windGrid && !this.honamiTiltShading ? 0 : tilt, -.8, .8) * 6);
         const rootLight = Math.round(clamp(baseLight - 5 - (windGrid && this.honamiTiltShading ? Math.max(0,-tilt) * 4.5 : 0), 0, 63));
         const middleLight = Math.round(clamp(baseLight - 2 + (windGrid && this.honamiTiltShading ? Math.max(0,tilt) * 2.4 : 0), 0, 63));
