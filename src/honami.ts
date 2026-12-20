@@ -21,11 +21,16 @@ export function rotorConfig(seconds: number): RotorConfig {
     const descent = smooth((seconds - 20) / 5);
     height = 50 - descent * 30;
     strength = .30 + descent * .55;
-  } else if (seconds >= 25) {
+  } else if (seconds < 30 && seconds >= 25) {
     height = 20;
     strength = .85;
-  }
-  return { x: 530, y: 1392, separation: 64,
+  } else if (seconds < 35 && seconds >= 30) {
+    const climb = smooth((seconds - 30) / 5);
+    height = 20 + climb * 80;
+    strength = .85 * (1 - climb);
+  } else if (seconds >= 35) height = 100;
+  const travel = seconds < 25 ? 0 : 210 * smooth((seconds - 25) / 5);
+  return { x: 530 + travel, y: 1392, separation: 64,
     radius: clamp(30 + (72 - height) * .45, 24, 58), strength, height };
 }
 
