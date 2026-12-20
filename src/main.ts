@@ -52,8 +52,8 @@ async function start() {
   const visualClock = honamiScene ? new VisualClock() : null;
   const originalWindControl = honamiScene && params.get('control') === 'wind';
   const windGrid = honamiScene && !originalWindControl ? new WindGrid(9720) : null;
-  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.setAmbient(0); };
-  const stepHonami = (dt: number, tick: number) => windGrid?.setAmbient((tick + 1) * dt);
+  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.reset(); };
+  const stepHonami = (dt: number, tick: number) => windGrid?.advance(dt, (tick + 1) * dt);
   const plyRenderer = new Renderer(plyCanvas, world);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
   const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
@@ -477,6 +477,14 @@ async function start() {
           field.setDiagonalTestField();
           return field.sampleAt(x, y);
         },
+        injectTestImpulse(x: number, y: number, vx: number, vy: number, radius: number) {
+          if (!paused) throw new Error('Wind probes require paused inspection mode');
+          if (!windGrid) throw new Error('The original-wind control has no residual field');
+          visualClock.reset(); resetHonamiHistory(); windGrid.injectImpulse(x, y, vx, vy, radius); render(1);
+          return windGrid.diagnostics();
+        },
+        residualAt(x: number, y: number) { return windGrid?.residualAt(x, y) ?? null; },
+        windDiagnostics() { return windGrid?.diagnostics() ?? null; },
       } : null,
       async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
         if (renderer instanceof WebGpuRenderer) {
