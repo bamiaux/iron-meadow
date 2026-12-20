@@ -1,4 +1,4 @@
-import { clamp, sine } from './math';
+import { clamp, hash, sine, smooth } from './math';
 import { WORLD_H, WORLD_W } from './world';
 
 export const WIND_CELL = 32;
@@ -25,9 +25,22 @@ export class WindGrid {
       const variation = sine[(Math.imul(i, 113) + Math.imul(j, 197) + this.seed) & 2047];
       const gustX = sine[(x * .91 + y * .53 - seconds * 18 + this.seed * .37) & 2047];
       const gustY = sine[(x * -.39 + y * .81 - seconds * 13 + this.seed * .63) & 2047];
+      const diagonal = smooth((seconds - 4.7) / 1.4) * (1 - smooth((seconds - 9.1) / 1.1));
+      const along = (x - 530) * .86 + (y - 1400) * .51;
+      const bandEnvelope = smooth((seconds - 9.6) / .55) * (1 - smooth((seconds - 18.1) / .9));
+      const center = -250 + (seconds - 10) * 92;
+      let bands = 0;
+      for (let band = 0; band < 3; band++) {
+        const offset = [-39, 3, 54][band] + (hash(73 + band, 91, this.seed) - .5) * 10;
+        const width = [26, 19, 34][band];
+        const strength = [.52, .38, .47][band] * (.92 + hash(17, band, this.seed) * .16);
+        const distance = (along - center - offset) / width;
+        bands += strength * Math.exp(-distance * distance * 1.12);
+      }
+      bands *= bandEnvelope;
       const p = (i + j * WIND_WIDTH) * 2;
-      this.ambient[p] = clamp(.34 + gustX * .16 + variation * .045, -.2, .75);
-      this.ambient[p + 1] = clamp(.17 + gustY * .13 + variation * .035, -.2, .55);
+      this.ambient[p] = clamp(.34 + gustX * .16 + variation * .045 + diagonal * .38 + bands, -.2, 2.2);
+      this.ambient[p + 1] = clamp(.17 + gustY * .13 + variation * .035 + diagonal * .31 + bands * .62, -.2, 1.9);
     }
   }
 
