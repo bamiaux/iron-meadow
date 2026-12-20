@@ -1,4 +1,5 @@
 import { clamp, hash, sine, smooth } from './math';
+import { springStep, VEGETATION_CELL, VEGETATION_HEIGHT, VEGETATION_WIDTH } from './vegetation';
 import { WORLD_H, WORLD_W } from './world';
 
 export const WIND_CELL = 32;
@@ -147,4 +148,92 @@ export class WindGrid {
   }
 
   get sampleCount() { return WIND_AREA; }
+}
+
+const TUFT_AREA = VEGETATION_WIDTH * VEGETATION_HEIGHT;
+
+export class TuftResponse {
+  private readonly bendX = new Float32Array(TUFT_AREA);
+  private readonly bendY = new Float32Array(TUFT_AREA);
+  private readonly velocityX = new Float32Array(TUFT_AREA);
+  private readonly velocityY = new Float32Array(TUFT_AREA);
+  private readonly stiffness = new Float32Array(TUFT_AREA);
+  private readonly targetX = new Float32Array(TUFT_AREA);
+  private readonly targetY = new Float32Array(TUFT_AREA);
+  private readonly requested = new Uint32Array(TUFT_AREA);
+  private readonly listed = new Uint8Array(TUFT_AREA);
+  private readonly active = new Int32Array(TUFT_AREA);
+  private readonly scratch = new Float32Array(2);
+  count = 0;
+  private epoch = 0;
+
+  constructor(seed: number) {
+    for (let j = 0; j < VEGETATION_HEIGHT; j++) for (let i = 0; i < VEGETATION_WIDTH; i++) {
+      const cell = i + j * VEGETATION_WIDTH;
+      this.stiffness[cell] = 27 + hash(i, j, seed ^ 0x4e1) * 13;
+    }
+  }
+
+  update(wind: WindGrid, minX: number, minY: number, maxX: number, maxY: number, dt: number) {
+    this.epoch++;
+    const x0 = clamp(Math.floor(minX / VEGETATION_CELL), 0, VEGETATION_WIDTH - 1);
+    const y0 = clamp(Math.floor(minY / VEGETATION_CELL), 0, VEGETATION_HEIGHT - 1);
+    const x1 = clamp(Math.ceil(maxX / VEGETATION_CELL), 0, VEGETATION_WIDTH - 1);
+    const y1 = clamp(Math.ceil(maxY / VEGETATION_CELL), 0, VEGETATION_HEIGHT - 1);
+    for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+      const cell = i + j * VEGETATION_WIDTH;
+      wind.sample(i * VEGETATION_CELL, j * VEGETATION_CELL, this.scratch);
+      this.targetX[cell] = clamp(this.scratch[0] * 4.2, -8, 10);
+      this.targetY[cell] = clamp(this.scratch[1] * 4.2, -8, 10);
+      this.requested[cell] = this.epoch;
+      if (!this.listed[cell]) {
+        this.listed[cell] = 1;
+        this.active[this.count++] = cell;
+      }
+    }
+
+    let n = 0;
+    while (n < this.count) {
+      const cell = this.active[n], on = this.requested[cell] === this.epoch;
+      const x = on ? this.targetX[cell] : 0, y = on ? this.targetY[cell] : 0;
+      const stiffness = this.stiffness[cell], damping = on ? 9.2 : 7.4;
+      springStep(this.bendX, cell, this.velocityX, cell, x, stiffness, damping, dt);
+      springStep(this.bendY, cell, this.velocityY, cell, y, stiffness, damping, dt);
+      if (!on && Math.abs(this.bendX[cell]) + Math.abs(this.bendY[cell]) +
+        Math.abs(this.velocityX[cell]) + Math.abs(this.velocityY[cell]) < .02) {
+        this.bendX[cell] = this.velocityX[cell] = this.bendY[cell] = this.velocityY[cell] = 0;
+        this.listed[cell] = 0;
+        this.active[n] = this.active[--this.count];
+      } else n++;
+    }
+  }
+
+  sample(x: number, y: number, out: Float32Array) {
+    const gx = clamp(x / VEGETATION_CELL, 0, VEGETATION_WIDTH - 1);
+    const gy = clamp(y / VEGETATION_CELL, 0, VEGETATION_HEIGHT - 1);
+    const i = Math.floor(gx), j = Math.floor(gy), i1 = Math.min(i + 1, VEGETATION_WIDTH - 1);
+    const j1 = Math.min(j + 1, VEGETATION_HEIGHT - 1), u = gx - i, v = gy - j;
+    const a = i + j * VEGETATION_WIDTH, b = i1 + j * VEGETATION_WIDTH;
+    const c = i + j1 * VEGETATION_WIDTH, d = i1 + j1 * VEGETATION_WIDTH;
+    const ax = this.bendX[a] + (this.bendX[b] - this.bendX[a]) * u;
+    const bx = this.bendX[c] + (this.bendX[d] - this.bendX[c]) * u;
+    const ay = this.bendY[a] + (this.bendY[b] - this.bendY[a]) * u;
+    const by = this.bendY[c] + (this.bendY[d] - this.bendY[c]) * u;
+    out[0] = ax + (bx - ax) * v;
+    out[1] = ay + (by - ay) * v;
+  }
+
+  responseAt(x: number, y: number) {
+    const i = clamp(Math.round(x / VEGETATION_CELL), 0, VEGETATION_WIDTH - 1);
+    const j = clamp(Math.round(y / VEGETATION_CELL), 0, VEGETATION_HEIGHT - 1);
+    const cell = i + j * VEGETATION_WIDTH;
+    return { bend: [this.bendX[cell], this.bendY[cell]], velocity: [this.velocityX[cell], this.velocityY[cell]],
+      stiffness: this.stiffness[cell], root: [i * VEGETATION_CELL, j * VEGETATION_CELL] };
+  }
+
+  reset() {
+    this.bendX.fill(0); this.bendY.fill(0); this.velocityX.fill(0); this.velocityY.fill(0);
+    this.targetX.fill(0); this.targetY.fill(0); this.requested.fill(0); this.listed.fill(0);
+    this.count = this.epoch = 0;
+  }
 }

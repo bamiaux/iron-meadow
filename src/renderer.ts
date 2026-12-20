@@ -4,7 +4,7 @@ import { Lighting } from './lighting';
 import { ImpactPainter, emissiveBounce } from './impact-art';
 import { SHOT_STRIDE } from './destruction';
 import type { Destruction } from './destruction';
-import type { WindGrid } from './honami';
+import type { TuftResponse, WindGrid } from './honami';
 import { windX } from './vegetation';
 import type { SurfaceSample } from './surface-sample';
 import { clamp, mix, rgba, sine, SQUASH, TAU } from './math';
@@ -29,6 +29,7 @@ export class Renderer {
   readonly lighting = new Lighting();
   private readonly bladeMotion = new Float32Array(3);
   private readonly windCorners = new Float32Array(8);
+  private readonly tuftMotion = new Float32Array(2);
   readonly models = vehicleModels();
   scenery = sceneryModels();
   readonly impacts = new ImpactPainter(this);
@@ -152,7 +153,8 @@ export class Renderer {
     if (out.length > 2) out[2] = this.world.atlasHeight[i] / 256;
   }
 
-  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1, grassOnly = false, windGrid?: WindGrid) {
+  render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1, grassOnly = false,
+    windGrid?: WindGrid, tuftResponse?: TuftResponse) {
     const metrics = this.metrics, total = performance.now(), view = this.world.projection;
     this.scale = PIXEL_SCALE * this.width / 640 * camera.zoom;
     this.invScale = 1 / this.scale;
@@ -189,7 +191,7 @@ export class Renderer {
     }
 
     mark = performance.now();
-    this.drawGrass(sim, time, windGrid);
+    this.drawGrass(sim, time, windGrid, tuftResponse);
     metrics.vegetation = performance.now() - mark;
     mark = performance.now();
     if (!grassOnly && sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
@@ -735,7 +737,7 @@ export class Renderer {
     }
   }
 
-  private drawGrass(sim: Simulation, time: number, windGrid?: WindGrid) {
+  private drawGrass(sim: Simulation, time: number, windGrid?: WindGrid, tuftResponse?: TuftResponse) {
     const { width, height, stage: { buf32, zBuf, idBuf, emiBuf }, scale, ox, oy, world, lighting, lightIndex } = this;
     const view = world.projection, field = sim.vegetation, motion = this.bladeMotion;
     const cx0 = clamp((this.viewL - 22) / CELL | 0, 0, CELLS_W - 1), cx1 = clamp((this.viewR + 22) / CELL | 0, 0, CELLS_W - 1);
@@ -775,8 +777,10 @@ export class Renderer {
           const flutter = windGrid ? 0 : sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
           const stem = .8 + (seed % 419) * .0011;
           field.sample(x,y,motion);
-          bendX += (wind * stem + flutter) * h + motion[0] * stem;
-          bendY += crossWind * h + motion[1] * stem;
+          if (tuftResponse) tuftResponse.sample(x,y,this.tuftMotion);
+          else this.tuftMotion[0] = this.tuftMotion[1] = 0;
+          bendX += (wind * stem + flutter) * h + (motion[0] + this.tuftMotion[0]) * stem;
+          bendY += crossWind * h + (motion[1] + this.tuftMotion[1]) * stem;
           squash *= 1 - motion[2] * .89;
           if (sim.tracks.active) {
             const a = (x | 0) + (y | 0) * WORLD_W;

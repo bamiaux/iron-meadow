@@ -12,6 +12,12 @@ const AREA = WIDTH * HEIGHT;
 const X = 0, Y = 1, FLAT = 2, VX = 3, VY = 4;
 const DATA = 5;
 
+export function springStep(positionField: Float32Array, position: number, velocityField: Float32Array, velocity: number, target: number,
+  stiffness: number, damping: number, dt: number) {
+  velocityField[velocity] += ((target - positionField[position]) * stiffness - velocityField[velocity] * damping) * dt;
+  positionField[position] += velocityField[velocity] * dt;
+}
+
 export class Vegetation {
   private readonly field = new Float32Array(AREA * DATA);
   private readonly active = new Int32Array(AREA);
@@ -78,9 +84,8 @@ export class Vegetation {
       const y = on ? clamp(this.targets[f + 1], -29, 29) : 0;
       const flat = on ? this.targets[f + 2] : 0;
       const stiffness = on ? 83 : 15, damping = on ? 15 : 6.7;
-      a[off + VX] += ((x - a[off + X]) * stiffness - a[off + VX] * damping) * dt;
-      a[off + VY] += ((y - a[off + Y]) * stiffness - a[off + VY] * damping) * dt;
-      a[off + X] += a[off + VX] * dt; a[off + Y] += a[off + VY] * dt;
+      springStep(a, off + X, a, off + VX, x, stiffness, damping, dt);
+      springStep(a, off + Y, a, off + VY, y, stiffness, damping, dt);
       a[off + FLAT] = mix(a[off + FLAT], flat, dt * (flat > a[off + FLAT] ? 13 : .52));
       if (!on && Math.abs(a[off + X]) + Math.abs(a[off + Y]) + Math.abs(a[off + VX]) +
         Math.abs(a[off + VY]) < .02 && a[off + FLAT] < .012) {

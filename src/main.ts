@@ -8,7 +8,7 @@ import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
 import { VisualClock } from './visual-clock';
-import { WindGrid } from './honami';
+import { TuftResponse, WindGrid } from './honami';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const plyCanvas = byId<HTMLCanvasElement>('world');
@@ -52,8 +52,8 @@ async function start() {
   const visualClock = honamiScene ? new VisualClock() : null;
   const originalWindControl = honamiScene && params.get('control') === 'wind';
   const windGrid = honamiScene && !originalWindControl ? new WindGrid(9720) : null;
-  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.reset(); };
-  const stepHonami = (dt: number, tick: number) => windGrid?.advance(dt, (tick + 1) * dt);
+  const tuftResponse = windGrid ? new TuftResponse(9720) : null;
+  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.reset(); tuftResponse?.reset(); };
   const plyRenderer = new Renderer(plyCanvas, world);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
   const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
@@ -89,6 +89,14 @@ async function start() {
   if (demoMode === 'verticality') Object.assign(camera, fixedRidgeCamera);
   if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
   if (honamiScene) Object.assign(camera, { x: 530, y: 1400, zoom: 1, follow: false });
+  const stepHonami = (dt: number, tick: number) => {
+    windGrid?.advance(dt, (tick + 1) * dt);
+    if (windGrid && tuftResponse) {
+      const rx = plyRenderer.width * .5 * plyRenderer.invScale + 64;
+      const ry = plyRenderer.height * .5 * plyRenderer.invScale / world.projection.squash + 96;
+      tuftResponse.update(windGrid, camera.x - rx, camera.y - ry, camera.x + rx, camera.y + ry, dt);
+    }
+  };
   const keys = new Set<string>();
   const aim = new Float64Array(3);
   let bounds = canvas.getBoundingClientRect();
@@ -236,7 +244,8 @@ async function start() {
 
   function render(alpha: number) {
     renderer.render(sim, sim.interpolate(alpha), camera,
-      honamiScene ? visualClock!.seconds : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene, windGrid ?? undefined);
+      honamiScene ? visualClock!.seconds : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene,
+      windGrid ?? undefined, tuftResponse ?? undefined);
   }
 
   let lastHonamiFrame = 0;
@@ -384,6 +393,7 @@ async function start() {
       scene: honamiScene ? 'honami' : null, seed: honamiScene ? 9720 : null,
       visualTick: visualClock?.tick ?? null, visualTime: visualClock?.seconds ?? null,
       control: honamiScene ? originalWindControl : null, windSamples: windGrid?.sampleCount ?? 0,
+      activeTufts: tuftResponse?.count ?? 0,
       fixtureGround: honamiScene ? world.surface(camera.x, camera.y) : null,
       gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
       rendererMemoryBytes: renderer instanceof WebGpuRenderer ? renderer.memoryEstimateBytes : null,
@@ -485,6 +495,7 @@ async function start() {
         },
         residualAt(x: number, y: number) { return windGrid?.residualAt(x, y) ?? null; },
         windDiagnostics() { return windGrid?.diagnostics() ?? null; },
+        tuftAt(x: number, y: number) { return tuftResponse?.responseAt(x, y) ?? null; },
       } : null,
       async captureFrame(target: HTMLCanvasElement, lastFrame = false) {
         if (renderer instanceof WebGpuRenderer) {
