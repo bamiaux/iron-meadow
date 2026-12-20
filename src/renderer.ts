@@ -778,11 +778,13 @@ export class Renderer {
             wind * .31 + sine[(timeB + seed * .67 + y * 11) & 2047] * .095;
           const flutter = windGrid ? 0 : sine[(timeA * (1 + (seed % 7) * .064) + seed + x * 12 - y * 4) & 2047] * .084;
           const stem = .8 + (seed % 419) * .0011;
-          field.sample(x,y,motion);
+          if (windGrid) motion[0] = motion[1] = motion[2] = 0;
+          else field.sample(x,y,motion);
           if (tuftResponse) tuftResponse.sample(x,y,this.tuftMotion);
           else this.tuftMotion[0] = this.tuftMotion[1] = 0;
-          bendX += (wind * stem + flutter) * h + (motion[0] + this.tuftMotion[0]) * stem;
-          bendY += crossWind * h + (motion[1] + this.tuftMotion[1]) * stem;
+          const airGain = windGrid ? .48 : 1;
+          bendX += (wind * stem + flutter) * h * airGain + (motion[0] + this.tuftMotion[0]) * stem;
+          bendY += crossWind * h * airGain + (motion[1] + this.tuftMotion[1]) * stem;
           squash *= 1 - motion[2] * .89;
           if (sim.tracks.active) {
             const a = (x | 0) + (y | 0) * WORLD_W;
@@ -797,13 +799,15 @@ export class Renderer {
           }
         }
         if (windGrid) {
-          const lateral = Math.hypot(bendX, bendY), limit = h * .82;
-          if (lateral > limit) { const scaleBend = limit / lateral; bendX *= scaleBend; bendY *= scaleBend; }
+          const lateral2 = bendX * bendX + bendY * bendY, limit = h * .56;
+          if (lateral2 > limit * limit) {
+            const scaleBend = limit / Math.sqrt(lateral2); bendX *= scaleBend; bendY *= scaleBend;
+          }
         }
         let heightZ = h * squash;
         if (windGrid) {
-          const ratio = Math.hypot(bendX, bendY) / Math.max(3, h);
-          heightZ *= Math.sqrt(Math.max(.52, 1 - ratio * ratio * .82));
+          const ratio2 = (bendX * bendX + bendY * bendY) / (Math.max(3, h) ** 2);
+          heightZ *= Math.sqrt(Math.max(.52, 1 - ratio2 * .82));
         }
         const tipX = baseX + bendX * scale, tipY = baseY + (bendY * view.squash - heightZ * view.lift) * scale;
         const tipD = ((y + bendY) * view.depthY + (z + heightZ) * view.depthZ) * scale;
@@ -812,10 +816,10 @@ export class Renderer {
         const sample = clamp(baseX | 0, 0, width - 1) + clamp(baseY | 0, 0, height - 1) * width;
         const baseLight = lightIndex[sample];
         const src = blades[i + 4] | 0;
-        const tilt = (bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h);
+        const tilt = (bendX * lighting.light.lx + bendY * lighting.light.ly) / Math.max(3,h) * (windGrid ? 1.55 : 1);
         const tiltLight = Math.round(clamp(windGrid && !this.honamiTiltShading ? 0 : tilt, -.8, .8) * 6);
-        const rootLight = clamp(baseLight - 5 - (windGrid && this.honamiTiltShading ? Math.max(0,-tilt) * 4.5 : 0), 0, 63);
-        const middleLight = clamp(baseLight - 2 + (windGrid && this.honamiTiltShading ? Math.max(0,tilt) * 2.4 : 0), 0, 63);
+        const rootLight = Math.round(clamp(baseLight - 5 - (windGrid && this.honamiTiltShading ? Math.max(0,-tilt) * 4.5 : 0), 0, 63));
+        const middleLight = Math.round(clamp(baseLight - 2 + (windGrid && this.honamiTiltShading ? Math.max(0,tilt) * 2.4 : 0), 0, 63));
         let rootColor = colors[Math.max(0, src - 2) * 64 + rootLight];
         let middleColor = colors[src * 64 + middleLight];
         const tipLight = clamp(baseLight + tiltLight + (lit && this.beam[sample] > 5 ? 7 : 4), 0, 63);

@@ -9,6 +9,26 @@ const WIND_AREA = WIND_WIDTH * WIND_HEIGHT;
 const ADVECTION_SCALE = 18;
 const DECAY_RATE = .19;
 
+export interface RotorConfig { x: number; y: number; separation: number; radius: number; strength: number; height: number }
+
+export function rotorConfig(seconds: number): RotorConfig {
+  let height = 72, strength = 0;
+  if (seconds >= 15 && seconds < 20) {
+    const form = smooth((seconds - 15) / 5);
+    height = 72 - form * 22;
+    strength = form * .30;
+  } else if (seconds < 25 && seconds >= 20) {
+    const descent = smooth((seconds - 20) / 5);
+    height = 50 - descent * 30;
+    strength = .30 + descent * .55;
+  } else if (seconds >= 25) {
+    height = 20;
+    strength = .85;
+  }
+  return { x: 530, y: 1392, separation: 64,
+    radius: clamp(30 + (72 - height) * .45, 24, 58), strength, height };
+}
+
 export class WindGrid {
   private ambient = new Float32Array(WIND_AREA * 2);
   private residual = new Float32Array(WIND_AREA * 2);
@@ -85,6 +105,29 @@ export class WindGrid {
     this.residual = output;
     this.nextResidual = old;
     this.setAmbient(seconds);
+    this.injectRotorWakes(seconds, dt);
+  }
+
+  private injectRotorWakes(seconds: number, dt: number) {
+    const config = rotorConfig(seconds);
+    if (!config.strength) return;
+    const width = 17 + config.radius * .11, injection = DECAY_RATE * dt * 2.7 * config.strength;
+    for (let j = 1; j < WIND_HEIGHT - 1; j++) for (let i = 1; i < WIND_WIDTH - 1; i++) {
+      const x = i * WIND_CELL, y = j * WIND_CELL, p = (i + j * WIND_WIDTH) * 2;
+      for (let rotor = 0; rotor < 2; rotor++) {
+        const direction = rotor === 0 ? 1 : -1;
+        const dx = x - (config.x + (rotor === 0 ? -config.separation : config.separation));
+        const dy = y - config.y, distance = Math.hypot(dx, dy), inv = distance > 1e-6 ? 1 / distance : 0;
+        const ux = dx * inv, uy = dy * inv;
+        const core = 1 - Math.exp(-((distance / 12) ** 2));
+        const radial = Math.exp(-(((distance - config.radius) / width) ** 2) * 1.15) * core;
+        const swirl = Math.exp(-((distance / (config.radius * 1.65)) ** 2)) * core * direction * 1.22;
+        const vx = (ux * radial - uy * swirl) * injection;
+        const vy = (uy * radial + ux * swirl) * injection;
+        this.residual[p] = clamp(this.residual[p] + vx, -6, 6);
+        this.residual[p + 1] = clamp(this.residual[p + 1] + vy, -6, 6);
+      }
+    }
   }
 
   injectImpulse(x: number, y: number, vx: number, vy: number, radius: number) {
@@ -183,8 +226,8 @@ export class TuftResponse {
     for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
       const cell = i + j * VEGETATION_WIDTH;
       wind.sample(i * VEGETATION_CELL, j * VEGETATION_CELL, this.scratch);
-      this.targetX[cell] = clamp(this.scratch[0] * 4.2, -8, 10);
-      this.targetY[cell] = clamp(this.scratch[1] * 4.2, -8, 10);
+      this.targetX[cell] = clamp(this.scratch[0] * 3.2, -7, 8);
+      this.targetY[cell] = clamp(this.scratch[1] * 3.2, -7, 8);
       this.requested[cell] = this.epoch;
       if (!this.listed[cell]) {
         this.listed[cell] = 1;
@@ -209,18 +252,11 @@ export class TuftResponse {
   }
 
   sample(x: number, y: number, out: Float32Array) {
-    const gx = clamp(x / VEGETATION_CELL, 0, VEGETATION_WIDTH - 1);
-    const gy = clamp(y / VEGETATION_CELL, 0, VEGETATION_HEIGHT - 1);
-    const i = Math.floor(gx), j = Math.floor(gy), i1 = Math.min(i + 1, VEGETATION_WIDTH - 1);
-    const j1 = Math.min(j + 1, VEGETATION_HEIGHT - 1), u = gx - i, v = gy - j;
-    const a = i + j * VEGETATION_WIDTH, b = i1 + j * VEGETATION_WIDTH;
-    const c = i + j1 * VEGETATION_WIDTH, d = i1 + j1 * VEGETATION_WIDTH;
-    const ax = this.bendX[a] + (this.bendX[b] - this.bendX[a]) * u;
-    const bx = this.bendX[c] + (this.bendX[d] - this.bendX[c]) * u;
-    const ay = this.bendY[a] + (this.bendY[b] - this.bendY[a]) * u;
-    const by = this.bendY[c] + (this.bendY[d] - this.bendY[c]) * u;
-    out[0] = ax + (bx - ax) * v;
-    out[1] = ay + (by - ay) * v;
+    const i = clamp(Math.floor(x / VEGETATION_CELL), 0, VEGETATION_WIDTH - 1);
+    const j = clamp(Math.floor(y / VEGETATION_CELL), 0, VEGETATION_HEIGHT - 1);
+    const cell = i + j * VEGETATION_WIDTH;
+    out[0] = this.bendX[cell];
+    out[1] = this.bendY[cell];
   }
 
   responseAt(x: number, y: number) {

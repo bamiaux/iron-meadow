@@ -8,7 +8,7 @@ import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
 import { VisualClock } from './visual-clock';
-import { TuftResponse, WindGrid } from './honami';
+import { rotorConfig, TuftResponse, WindGrid } from './honami';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const plyCanvas = byId<HTMLCanvasElement>('world');
@@ -394,6 +394,7 @@ async function start() {
       visualTick: visualClock?.tick ?? null, visualTime: visualClock?.seconds ?? null,
       control: honamiScene ? originalWindControl : null, windSamples: windGrid?.sampleCount ?? 0,
       activeTufts: tuftResponse?.count ?? 0,
+      rotors: honamiScene && !originalWindControl ? rotorConfig(visualClock!.seconds) : null,
       fixtureGround: honamiScene ? world.surface(camera.x, camera.y) : null,
       gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
       rendererMemoryBytes: renderer instanceof WebGpuRenderer ? renderer.memoryEstimateBytes : null,
@@ -496,6 +497,7 @@ async function start() {
         residualAt(x: number, y: number) { return windGrid?.residualAt(x, y) ?? null; },
         windDiagnostics() { return windGrid?.diagnostics() ?? null; },
         tuftAt(x: number, y: number) { return tuftResponse?.responseAt(x, y) ?? null; },
+        rotorAt(seconds: number) { return rotorConfig(clamp(seconds, 0, 45)); },
         setTiltShading(enabled: boolean) {
           if (!paused || !honamiScene || !(renderer instanceof Renderer)) throw new Error('Tilt shading comparison requires the paused CPU Honami fixture');
           renderer.setHonamiTiltShading(enabled); render(1);
