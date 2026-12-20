@@ -4,7 +4,7 @@ import { Lighting } from './lighting';
 import { ImpactPainter, emissiveBounce } from './impact-art';
 import { SHOT_STRIDE } from './destruction';
 import type { Destruction } from './destruction';
-import type { TuftResponse, WindGrid } from './honami';
+import type { HonamiMotes, TuftResponse, WindGrid } from './honami';
 import { windX } from './vegetation';
 import type { SurfaceSample } from './surface-sample';
 import { clamp, mix, rgba, sine, SQUASH, TAU } from './math';
@@ -156,7 +156,7 @@ export class Renderer {
   }
 
   render(sim: Simulation, p: Pose, camera: Camera, time: number, alpha = 1, grassOnly = false,
-    windGrid?: WindGrid, tuftResponse?: TuftResponse) {
+    windGrid?: WindGrid, tuftResponse?: TuftResponse, motes?: HonamiMotes) {
     const metrics = this.metrics, total = performance.now(), view = this.world.projection;
     this.scale = PIXEL_SCALE * this.width / 640 * camera.zoom;
     this.invScale = 1 / this.scale;
@@ -196,6 +196,7 @@ export class Renderer {
     this.drawGrass(sim, time, windGrid, tuftResponse);
     metrics.vegetation = performance.now() - mark;
     mark = performance.now();
+    if (grassOnly && motes) this.drawHonamiMotes(motes);
     if (!grassOnly && sim.effects) { this.drawParticles(sim); this.drawPollen(time); }
     if (!grassOnly) this.impacts.draw(sim.destruction, alpha, this.lighting.night);
     metrics.effects = performance.now() - mark;
@@ -881,6 +882,18 @@ export class Renderer {
       const z = this.world.groundElevation(x,y) + 5 + n * 17 + sine[(i * 153 - j * 79 + time * 74) & 2047] * 7;
       const brightness = (.32 + .39 * n) * (1 - this.lighting.night * .64);
       this.blendPixel(this.projectX(x) | 0, this.projectY(y,z) | 0, this.depth(y,z), n > .93 ? pink : gold, brightness);
+    }
+  }
+
+  private drawHonamiMotes(motes: HonamiMotes) {
+    const gold = rgba(231 * this.lighting.red, 218 * this.lighting.green, 150 * this.lighting.blue);
+    const rose = rgba(229 * this.lighting.red, 155 * this.lighting.green, 188 * this.lighting.blue);
+    for (let i = 0; i < motes.count; i++) {
+      const x = motes.x[i], y = motes.y[i];
+      if (x < this.viewL - 4 || x > this.viewR + 4 || y < this.viewT - 4 || y > this.viewB + 4) continue;
+      const z = this.world.groundElevation(x, y) + motes.height[i];
+      const sx = this.projectX(x) | 0, sy = this.projectY(y, z) | 0;
+      this.blendPixel(sx, sy, this.depth(y, z), motes.tone[i] ? rose : gold, motes.tone[i] ? .68 : .57);
     }
   }
 

@@ -8,7 +8,7 @@ import { POLISH_DURATION, POLISH_SCENES } from './showcase';
 import { Simulation, STEP } from './simulation';
 import { START_X, START_Y, SURFACES, World, WORLD_H, WORLD_W } from './world';
 import { VisualClock } from './visual-clock';
-import { rotorConfig, TuftResponse, WindGrid } from './honami';
+import { HonamiMotes, rotorConfig, TuftResponse, WindGrid } from './honami';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const plyCanvas = byId<HTMLCanvasElement>('world');
@@ -53,7 +53,9 @@ async function start() {
   const originalWindControl = honamiScene && params.get('control') === 'wind';
   const windGrid = honamiScene && !originalWindControl ? new WindGrid(9720) : null;
   const tuftResponse = windGrid ? new TuftResponse(9720) : null;
-  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.reset(); tuftResponse?.reset(); };
+  let motes: HonamiMotes | null = null;
+  let motesEnabled = Boolean(windGrid) && params.get('motes') === '1';
+  const resetHonamiHistory = () => { sim.vegetation.reset(); windGrid?.reset(); tuftResponse?.reset(); motes?.reset(); };
   const plyRenderer = new Renderer(plyCanvas, world);
   let renderer: Renderer | WebGpuRenderer = plyRenderer;
   const requestedRenderer = !honamiScene && params.get('renderer') === 'webgpu';
@@ -89,6 +91,8 @@ async function start() {
   if (demoMode === 'verticality') Object.assign(camera, fixedRidgeCamera);
   if (demoMode === 'polish' || demoMode === 'idle') camera.follow = false;
   if (honamiScene) Object.assign(camera, { x: 530, y: 1400, zoom: 1, follow: false });
+  if (windGrid) motes = new HonamiMotes(9720, camera.x, camera.y,
+    plyRenderer.width * .5 * plyRenderer.invScale, plyRenderer.height * .5 * plyRenderer.invScale / world.projection.squash);
   const stepHonami = (dt: number, tick: number) => {
     windGrid?.advance(dt, (tick + 1) * dt);
     if (windGrid && tuftResponse) {
@@ -96,6 +100,7 @@ async function start() {
       const ry = plyRenderer.height * .5 * plyRenderer.invScale / world.projection.squash + 96;
       tuftResponse.update(windGrid, camera.x - rx, camera.y - ry, camera.x + rx, camera.y + ry, dt);
     }
+    if (windGrid && motes) motes.update(windGrid, dt);
   };
   const keys = new Set<string>();
   const aim = new Float64Array(3);
@@ -245,7 +250,7 @@ async function start() {
   function render(alpha: number) {
     renderer.render(sim, sim.interpolate(alpha), camera,
       honamiScene ? visualClock!.seconds : phaseTime(Math.max(0, sim.tick - 1) + alpha), alpha, honamiScene,
-      windGrid ?? undefined, tuftResponse ?? undefined);
+      windGrid ?? undefined, tuftResponse ?? undefined, motesEnabled ? motes ?? undefined : undefined);
   }
 
   let lastHonamiFrame = 0;
@@ -394,6 +399,7 @@ async function start() {
       visualTick: visualClock?.tick ?? null, visualTime: visualClock?.seconds ?? null,
       control: honamiScene ? originalWindControl : null, windSamples: windGrid?.sampleCount ?? 0,
       activeTufts: tuftResponse?.count ?? 0,
+      motes: motesEnabled, moteCount: motesEnabled ? motes?.count ?? 0 : 0,
       rotors: honamiScene && !originalWindControl ? rotorConfig(visualClock!.seconds) : null,
       fixtureGround: honamiScene ? world.surface(camera.x, camera.y) : null,
       gpuTime: renderer instanceof WebGpuRenderer ? renderer.gpuTime : null,
@@ -501,6 +507,11 @@ async function start() {
         setTiltShading(enabled: boolean) {
           if (!paused || !honamiScene || !(renderer instanceof Renderer)) throw new Error('Tilt shading comparison requires the paused CPU Honami fixture');
           renderer.setHonamiTiltShading(enabled); render(1);
+        },
+        setMotes(enabled: boolean) { motesEnabled = Boolean(windGrid) && enabled; render(1); },
+        moteState() {
+          if (!motes) return null;
+          return Array.from({ length: motes.count }, (_, i) => [motes!.x[i], motes!.y[i], motes!.height[i], motes!.tone[i]]);
         },
       } : null,
       async captureFrame(target: HTMLCanvasElement, lastFrame = false) {

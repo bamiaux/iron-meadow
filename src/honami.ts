@@ -1,4 +1,4 @@
-import { clamp, hash, sine, smooth } from './math';
+import { clamp, hash, random, sine, smooth } from './math';
 import { springStep, VEGETATION_CELL, VEGETATION_HEIGHT, VEGETATION_WIDTH } from './vegetation';
 import { WORLD_H, WORLD_W } from './world';
 
@@ -277,4 +277,39 @@ export class TuftResponse {
     this.targetX.fill(0); this.targetY.fill(0); this.requested.fill(0); this.listed.fill(0);
     this.count = this.epoch = 0;
   }
+}
+
+const MOTE_COUNT = 44;
+
+export class HonamiMotes {
+  readonly x = new Float32Array(MOTE_COUNT);
+  readonly y = new Float32Array(MOTE_COUNT);
+  readonly height = new Float32Array(MOTE_COUNT);
+  readonly tone = new Uint8Array(MOTE_COUNT);
+  private readonly originX = new Float32Array(MOTE_COUNT);
+  private readonly originY = new Float32Array(MOTE_COUNT);
+  private readonly scratch = new Float32Array(2);
+
+  constructor(seed: number, centerX: number, centerY: number, halfWidth: number, halfHeight: number) {
+    const rng = random(seed ^ 0x6d2b79f5);
+    for (let i = 0; i < MOTE_COUNT; i++) {
+      const x = centerX + (rng() - .5) * halfWidth * 1.86;
+      const y = centerY + (rng() - .5) * halfHeight * 1.72;
+      this.x[i] = this.originX[i] = x;
+      this.y[i] = this.originY[i] = y;
+      this.height[i] = 4 + rng() * 14;
+      this.tone[i] = rng() > .88 ? 1 : 0;
+    }
+  }
+
+  update(wind: WindGrid, dt: number) {
+    for (let i = 0; i < MOTE_COUNT; i++) {
+      wind.sample(this.x[i], this.y[i], this.scratch);
+      this.x[i] += this.scratch[0] * 16 * dt;
+      this.y[i] += this.scratch[1] * 16 * dt;
+    }
+  }
+
+  reset() { this.x.set(this.originX); this.y.set(this.originY); }
+  get count() { return MOTE_COUNT; }
 }
